@@ -753,7 +753,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const titleAngle = cachedTitleAngle;
       const imageAngle = cachedImageAngle;
 
-      // 1. Hand SVG: Fades in early (0.00→0.08), stays visible, fades out last (0.88→0.98)
+      // 1. Original Yellow Text ("The Works") timing: fades in FIRST (0.00→0.08), fades out LAST (0.88→0.98)
       const handOpacity = p < 0.08
         ? easeInOut(mapRange(p, 0.00, 0.08, 0, 1))
         : p < 0.88
@@ -762,7 +762,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ? 1 - easeInOut(mapRange(p, 0.88, 0.98, 0, 1))
             : 0;
 
-      // 1b. Hand Rotation: (0.02→0.16), standardized matching About & Contact
+      // 1b. Original Hand Rotation: (0.02→0.16)
       let handRotate = 0;
       if (p < 0.02) {
         handRotate = titleAngle;
@@ -776,24 +776,24 @@ document.addEventListener('DOMContentLoaded', () => {
         handRotate = imageAngle;
       }
 
-      // 2. Track Entrance & Exit
-      const trackOpacity = p < 0.06
+      // 2. Track Entrance & Exit (snappy desktop cadence)
+      const trackOpacity = p < 0.02
         ? 0
         : p < 0.16
-          ? easeInOut(mapRange(p, 0.06, 0.16, 0, 1))
+          ? easeInOut(mapRange(p, 0.02, 0.16, 0, 1))
           : p < 0.82
             ? 1
-            : p < 0.94
-              ? 1 - easeInOut(mapRange(p, 0.82, 0.94, 0, 1))
+            : p < 0.96
+              ? 1 - easeInOut(mapRange(p, 0.82, 0.96, 0, 1))
               : 0;
 
-      // 3. Magnetic Multi-Project Scroll (0.16 → 0.80) with Dwell Plateau on each project
+      // 3. Magnetic Multi-Project Scroll (0.20 → 0.78) with Dwell Plateau on each project
       let rawTrackX = 0;
       const Y_SLIDE = cardHeight * 0.54;
       nextItemYs = [];
 
       if (numItems > 1) {
-        const browseP = clamp01((p - 0.16) / (0.80 - 0.16));
+        const browseP = clamp01((p - 0.20) / (0.78 - 0.20));
         const numTransitions = numItems - 1;
         const segmentProgress = browseP * numTransitions;
         const currentIdx = Math.min(Math.floor(segmentProgress), numTransitions - 1);
@@ -1374,18 +1374,17 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       isDesktop = false;
 
-      // Seamless entrance: start cascading in as section approaches sticky position
-      const leadIn = Math.min(vh * 0.35, 280);
-      const effectiveTop = worksSectionTop - leadIn;
-      const effectiveHeight = (worksSectionHeight > vh ? (worksSectionHeight - vh) : (vh * 1.2)) + leadIn;
+      // Zero lead-in on mobile so .works-mobile-list is 100% pinned at top:16px before "The Works" yellow text fades in smoothly (matching About)
+      const effectiveTop = worksSectionTop;
+      const effectiveHeight = worksSectionHeight > vh ? (worksSectionHeight - vh) : (vh * 1.2);
       const scrolled = Math.max(0, scrollY - effectiveTop);
       const p = clamp01(scrolled / effectiveHeight);
 
       nextItemStates = slideItems.map((item, i) => {
-        const enterStart = i * 0.025;
-        const enterEnd = enterStart + 0.10;
-        const exitStart = 0.80 + i * 0.025;
-        const exitEnd = Math.min(1.0, exitStart + 0.10);
+        const enterStart = i * 0.035;
+        const enterEnd = enterStart + 0.16;
+        const exitStart = 0.74 + i * 0.035;
+        const exitEnd = Math.min(1.0, exitStart + 0.16);
 
         let xVw = 0;
         let opacity = 1;
@@ -1414,14 +1413,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (handEl) {
         let handOpacity = 1;
-        if (p < 0.02) {
-          handOpacity = 0;
-        } else if (p < 0.16) {
-          handOpacity = easeInOut(mapRange(p, 0.02, 0.16, 0, 1));
-        } else if (p < 0.80) {
+        if (p < 0.08) {
+          handOpacity = easeInOut(mapRange(p, 0.00, 0.08, 0, 1));
+        } else if (p < 0.88) {
           handOpacity = 1;
-        } else if (p < 0.96) {
-          handOpacity = 1 - easeInOut(mapRange(p, 0.80, 0.96, 0, 1));
+        } else if (p < 0.98) {
+          handOpacity = 1 - easeInOut(mapRange(p, 0.88, 0.98, 0, 1));
         } else {
           handOpacity = 0;
         }
@@ -1522,12 +1519,27 @@ document.addEventListener('DOMContentLoaded', () => {
     let aboutSectionHeight = 0;
     let cachedStartAngle = -112;
 
+    function syncAboutCategoryDividers() {
+      const footer = section.querySelector('.about-categories-footer');
+      if (!footer) return;
+      const items = footer.querySelectorAll('.category-item');
+      const dividers = footer.querySelectorAll('.category-divider');
+      for (let i = 0; i < dividers.length; i++) dividers[i].style.display = '';
+      for (let i = 0; i < dividers.length; i++) {
+        const a = items[i], b = items[i + 1];
+        if (a && b && Math.abs(a.offsetTop - b.offsetTop) > 4) {
+          dividers[i].style.display = 'none';
+        }
+      }
+    }
+
     function measureAbout() {
       if (!section) return;
       const rect = section.getBoundingClientRect();
       aboutSectionTop = rect.top + window.scrollY;
       aboutSectionHeight = section.offsetHeight;
       cachedStartAngle = getAboutStartAngle();
+      syncAboutCategoryDividers();
     }
 
     let isMobileOrTablet = false;
@@ -1545,33 +1557,33 @@ document.addEventListener('DOMContentLoaded', () => {
       const scrolled = Math.max(0, scrollY - aboutSectionTop);
       const p = scrollHeight > 0 ? clamp01(scrolled / scrollHeight) : 0;
 
-      // Hand SVG: Enters, Holds, Exits — smooth seamless mobile transitions
+      // Original Yellow Text ("What I do") timing: fades in FIRST (0.00→0.10 Desktop / 0.08 Mobile), fades out LAST (0.88→0.98)
       const handOpacity = isMobileOrTablet
-        ? (p < 0.08 ? easeInOut(mapRange(p, 0.00, 0.08, 0, 1)) : (p > 0.82 ? 1 - easeInOut(mapRange(p, 0.82, 0.98, 0, 1)) : 1))
-        : (p < 0.10 ? easeInOut(mapRange(p, 0, 0.10, 0, 1)) : (p > 0.88 ? 1 - easeInOut(mapRange(p, 0.88, 0.98, 0, 1)) : 1));
+        ? (p < 0.08 ? easeInOut(mapRange(p, 0.00, 0.08, 0, 1)) : (p > 0.84 ? 1 - easeInOut(mapRange(p, 0.84, 0.98, 0, 1)) : 1))
+        : (p < 0.10 ? easeInOut(mapRange(p, 0.00, 0.10, 0, 1)) : (p > 0.88 ? 1 - easeInOut(mapRange(p, 0.88, 0.98, 0, 1)) : 1));
 
-      // Tool Icons: Enters, Holds, Exits
-      const iconsOpacity = isMobileOrTablet
-        ? (p < 0.08 ? easeInOut(mapRange(p, 0.00, 0.08, 0, 1)) : (p > 0.82 ? 1 - easeInOut(mapRange(p, 0.82, 0.98, 0, 1)) : 1))
-        : (p < 0.02 ? 0 : (p < 0.15 ? easeInOut(mapRange(p, 0.02, 0.15, 0, 1)) : (p > 0.85 ? 1 - easeInOut(mapRange(p, 0.85, 0.98, 0, 1)) : 1)));
+      // Tool Icons: Snappy entrance (0.00→0.18) and exit (0.80→0.96)
+      const iconsOpacity = p < 0.18
+        ? easeInOut(mapRange(p, 0.00, 0.18, 0, 1))
+        : (p > 0.80 ? 1 - easeInOut(mapRange(p, 0.80, 0.96, 0, 1)) : 1);
 
-      // Header: slides in/out
+      // Header: slides in/out cleanly
       const headerXvw = isMobileOrTablet
-        ? (p < 0.08 ? -100 + easeInOut(mapRange(p, 0.00, 0.08, 0, 1)) * 100 : (p < 0.82 ? 0 : -(easeInOut(mapRange(p, 0.82, 0.98, 0, 1)) * 100)))
-        : (p < 0.02 ? -110 : (p < 0.15 ? -110 + easeInOut(mapRange(p, 0.02, 0.15, 0, 1)) * 110 : (p < 0.85 ? 0 : -(easeInOut(mapRange(p, 0.85, 1.0, 0, 1)) * 110))));
+        ? (p < 0.18 ? -100 + easeInOut(mapRange(p, 0.00, 0.18, 0, 1)) * 100 : (p < 0.80 ? 0 : -(easeInOut(mapRange(p, 0.80, 0.96, 0, 1)) * 100)))
+        : (p < 0.18 ? -110 + easeInOut(mapRange(p, 0.00, 0.18, 0, 1)) * 110 : (p < 0.80 ? 0 : -(easeInOut(mapRange(p, 0.80, 0.96, 0, 1)) * 110)));
 
-      const headerOpacity = isMobileOrTablet
-        ? (p < 0.08 ? easeInOut(mapRange(p, 0.00, 0.08, 0, 1)) : (p < 0.82 ? 1 : 1 - easeInOut(mapRange(p, 0.82, 0.98, 0, 1))))
-        : (p < 0.02 ? 0 : (p < 0.15 ? easeInOut(mapRange(p, 0.02, 0.15, 0, 1)) : (p < 0.85 ? 1 : 1 - easeInOut(mapRange(p, 0.85, 1.0, 0, 1)))));
+      const headerOpacity = p < 0.18
+        ? easeInOut(mapRange(p, 0.00, 0.18, 0, 1))
+        : (p < 0.80 ? 1 : 1 - easeInOut(mapRange(p, 0.80, 0.96, 0, 1)));
 
-      // Footer: slides in/out
+      // Footer: slides in/out cleanly
       const footerXvw = isMobileOrTablet
-        ? (p < 0.08 ? 100 - easeInOut(mapRange(p, 0.00, 0.08, 0, 1)) * 100 : (p < 0.82 ? 0 : +(easeInOut(mapRange(p, 0.82, 0.98, 0, 1)) * 100)))
-        : (p < 0.02 ? 110 : (p < 0.15 ? 110 - easeInOut(mapRange(p, 0.02, 0.15, 0, 1)) * 110 : (p < 0.85 ? 0 : +(easeInOut(mapRange(p, 0.85, 1.0, 0, 1)) * 110))));
+        ? (p < 0.18 ? 100 - easeInOut(mapRange(p, 0.00, 0.18, 0, 1)) * 100 : (p < 0.80 ? 0 : +(easeInOut(mapRange(p, 0.80, 0.96, 0, 1)) * 100)))
+        : (p < 0.18 ? 110 - easeInOut(mapRange(p, 0.00, 0.18, 0, 1)) * 110 : (p < 0.80 ? 0 : +(easeInOut(mapRange(p, 0.80, 0.96, 0, 1)) * 110)));
 
-      const footerOpacity = isMobileOrTablet
-        ? (p < 0.08 ? easeInOut(mapRange(p, 0.00, 0.08, 0, 1)) : (p < 0.82 ? 1 : 1 - easeInOut(mapRange(p, 0.82, 0.98, 0, 1))))
-        : (p < 0.02 ? 0 : (p < 0.15 ? easeInOut(mapRange(p, 0.02, 0.15, 0, 1)) : (p < 0.85 ? 1 : 1 - easeInOut(mapRange(p, 0.85, 1.0, 0, 1)))));
+      const footerOpacity = p < 0.18
+        ? easeInOut(mapRange(p, 0.00, 0.18, 0, 1))
+        : (p < 0.80 ? 1 : 1 - easeInOut(mapRange(p, 0.80, 0.96, 0, 1)));
 
       const startAngle = cachedStartAngle;
       const activeAngle = -90;
@@ -1616,6 +1628,10 @@ document.addEventListener('DOMContentLoaded', () => {
       read: readAbout,
       write: writeAbout
     });
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(syncAboutCategoryDividers);
+    }
   })();
 
   // --- Contact Section: Reveal Animation (desktop scroll-scrub / mobile set visible) ---
@@ -1653,6 +1669,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let isMobileOrTablet = false;
     let nextHeadOpacity = 1;
+    let nextHeadTextOpacity = 1;
     let nextHeadRotateDeg = 0;
     let nextLocationOpacity = 1;
     let nextHeadlineXvw = 0;
@@ -1662,45 +1679,41 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function readContact(scrollY, vh) {
       isMobileOrTablet = window.innerWidth <= 1024;
-      const leadIn = isMobileOrTablet ? Math.min(vh * 0.35, 280) : 0;
-      const effectiveTop = contactSectionTop - leadIn;
-      const scrollHeight = (contactSectionHeight - vh) + leadIn;
+      // Zero lead-in so .contact-sticky is 100% pinned at top:16px before "Who I am" fades in smoothly (matching About)
+      const effectiveTop = contactSectionTop;
+      const scrollHeight = contactSectionHeight - vh;
       const scrolled = Math.max(0, scrollY - effectiveTop);
       const p = scrollHeight > 0 ? clamp01(scrolled / scrollHeight) : 0;
 
-      // 1. Head SVG: Fades in & rotates — fast, seamless mobile handoff
-      const headOpacity = isMobileOrTablet
-        ? (p < 0.02 ? 0 : (p < 0.16 ? easeInOut(mapRange(p, 0.02, 0.16, 0, 1)) : 1))
-        : (p < 0.10 ? easeInOut(mapRange(p, 0.00, 0.10, 0, 1)) : 1);
+      // 1. Original Yellow Text ("Who I am") timing: fades in FIRST (0.00→0.09) while pinned, then liquid merges underneath
+      const headOpacity = p < 0.09 ? easeInOut(mapRange(p, 0.00, 0.09, 0, 1)) : 1;
+      const headTextOpacity = headOpacity;
 
-      const headRotateDeg = isMobileOrTablet
-        ? (p < 0.02 ? -30 : (p < 0.16 ? -30 + easeInOut(mapRange(p, 0.02, 0.16, 0, 1)) * 30 : 0))
-        : (p < 0.02 ? -30 : (p < 0.16 ? -30 + easeInOut(mapRange(p, 0.02, 0.16, 0, 1)) * 30 : 0));
+      const headRotateDeg = p < 0.02
+        ? -30
+        : p < 0.16
+          ? -30 + easeInOut(mapRange(p, 0.02, 0.16, 0, 1)) * 30
+          : 0;
 
-      // 2. Location text: Fades in
-      const locationOpacity = isMobileOrTablet
-        ? (p < 0.02 ? 0 : (p < 0.16 ? easeInOut(mapRange(p, 0.02, 0.16, 0, 1)) : 1))
-        : (p < 0.04 ? 0 : (p < 0.15 ? easeInOut(mapRange(p, 0.04, 0.15, 0, 1)) : 1));
+      // 2. Location text: Fades in smoothly (0.02→0.20)
+      const locationOpacity = p < 0.02 ? 0 : (p < 0.20 ? easeInOut(mapRange(p, 0.02, 0.20, 0, 1)) : 1);
 
-      // 3. "Get in touch": Slides in from left
+      // 3. "Get in touch": Slides in from left (0.00→0.20)
       const headlineXvw = isMobileOrTablet
-        ? (p < 0.02 ? -100 : (p < 0.16 ? -100 + easeInOut(mapRange(p, 0.02, 0.16, 0, 1)) * 100 : 0))
-        : (p < 0.02 ? -110 : (p < 0.15 ? -110 + easeInOut(mapRange(p, 0.02, 0.15, 0, 1)) * 110 : 0));
+        ? (p < 0.20 ? -100 + easeInOut(mapRange(p, 0.00, 0.20, 0, 1)) * 100 : 0)
+        : (p < 0.20 ? -110 + easeInOut(mapRange(p, 0.00, 0.20, 0, 1)) * 110 : 0);
 
-      const headlineOpacity = isMobileOrTablet
-        ? (p < 0.02 ? 0 : (p < 0.16 ? easeInOut(mapRange(p, 0.02, 0.16, 0, 1)) : 1))
-        : (p < 0.02 ? 0 : (p < 0.15 ? easeInOut(mapRange(p, 0.02, 0.15, 0, 1)) : 1));
+      const headlineOpacity = p < 0.20 ? easeInOut(mapRange(p, 0.00, 0.20, 0, 1)) : 1;
 
-      // 4. Icons list: Slides in from right
+      // 4. Icons list: Slides in from right (0.02→0.22)
       const iconsXvw = isMobileOrTablet
-        ? (p < 0.04 ? 100 : (p < 0.18 ? 100 - easeInOut(mapRange(p, 0.04, 0.18, 0, 1)) * 100 : 0))
-        : (p < 0.04 ? 110 : (p < 0.18 ? 110 - easeInOut(mapRange(p, 0.04, 0.18, 0, 1)) * 110 : 0));
+        ? (p < 0.02 ? 100 : (p < 0.22 ? 100 - easeInOut(mapRange(p, 0.02, 0.22, 0, 1)) * 100 : 0))
+        : (p < 0.02 ? 110 : (p < 0.22 ? 110 - easeInOut(mapRange(p, 0.02, 0.22, 0, 1)) * 110 : 0));
 
-      const iconsOpacity = isMobileOrTablet
-        ? (p < 0.04 ? 0 : (p < 0.18 ? easeInOut(mapRange(p, 0.04, 0.18, 0, 1)) : 1))
-        : (p < 0.04 ? 0 : (p < 0.18 ? easeInOut(mapRange(p, 0.04, 0.18, 0, 1)) : 1));
+      const iconsOpacity = p < 0.02 ? 0 : (p < 0.22 ? easeInOut(mapRange(p, 0.02, 0.22, 0, 1)) : 1);
 
       nextHeadOpacity = headOpacity;
+      nextHeadTextOpacity = headTextOpacity;
       nextHeadRotateDeg = headRotateDeg;
       nextLocationOpacity = locationOpacity;
       nextHeadlineXvw = headlineXvw;
@@ -1711,6 +1724,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function writeContact() {
       card.style.setProperty('--contact-head-opacity', nextHeadOpacity.toFixed(4));
+      card.style.setProperty('--contact-text-opacity', nextHeadTextOpacity.toFixed(4));
       card.style.setProperty('--contact-head-rotate', `${nextHeadRotateDeg.toFixed(2)}deg`);
       card.style.setProperty('--contact-location-opacity', nextLocationOpacity.toFixed(4));
       card.style.setProperty('--contact-headline-x', `${nextHeadlineXvw.toFixed(2)}vw`);
@@ -1723,6 +1737,358 @@ document.addEventListener('DOMContentLoaded', () => {
       measure: measureContact,
       read: readContact,
       write: writeContact
+    });
+  })();
+
+  // --- Cross-Section Liquid Glass Morphing Orchestrator (Option B: Morph-to-Reveal) ---
+  (function initCrossSectionLiquidMorph() {
+    const heroSection = document.getElementById('hero');
+    const heroSticky = document.querySelector('.hero-canvas-sticky');
+    const heroSvg = document.getElementById('hero-svg');
+    const heroLetterIds = [
+      'Vector', 'Vector_2', 'Vector_3', 'Vector_4', 'Vector_5', 'Vector_6',
+      'Vector_7', 'Vector_8', 'Vector_9', 'Vector_10', 'Vector_11', 'Vector_12'
+    ];
+    const heroLetterEls = heroSvg ? heroLetterIds.map(id => heroSvg.getElementById(id)) : [];
+    const heroLogoEl = heroSvg ? heroSvg.getElementById('logo') : null;
+
+    const aboutSection = document.getElementById('about');
+    const aboutSticky = document.querySelector('.about-sticky');
+    const aboutCard = document.querySelector('.about-card');
+    const aboutGraphic = document.querySelector('.about-graphic-container');
+
+    const worksSection = document.getElementById('works');
+    const worksDesktopPinned = document.querySelector('.works-desktop-pinned');
+    const worksStickyFrame = document.querySelector('.works-sticky-frame');
+    const worksDesktopGraphic = document.querySelector('.work-graphic-wrap');
+    const worksMobileList = document.querySelector('.works-mobile-list');
+    const worksMobileGraphic = document.querySelector('.works-list-hand');
+
+    const contactSection = document.getElementById('contact');
+    const contactSticky = document.querySelector('.contact-sticky');
+    const contactCard = document.querySelector('.contact-box');
+    const contactGraphic = document.querySelector('.contact-graphic-container');
+
+    function smoothstep(min, max, val) {
+      const t = Math.max(0, Math.min(1, (val - min) / Math.max(max - min, 0.0001)));
+      return t * t * (3 - 2 * t);
+    }
+    function easeInOutCubic(t) {
+      const c = Math.max(0, Math.min(1, t));
+      return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+    }
+
+    let geom = {
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      isMobileOrTablet: window.innerWidth <= 1024,
+      heroTop: 0,
+      heroEffH: 1,
+      aboutTop: 0,
+      aboutHeight: 1,
+      worksTop: 0,
+      worksHeight: 1,
+      contactTop: 0,
+      contactHeight: 1,
+      pos0: [window.innerWidth * 0.5, window.innerHeight * 0.5],
+      size0: [120, 120],
+      unionPos: [window.innerWidth * 0.5, window.innerHeight * 0.5],
+      unionSize: [400, 70],
+      pos1: [160, window.innerHeight - 180],
+      size1: [160, 160],
+      pos2: [window.innerWidth - 220, window.innerHeight - 240],
+      size2: [160, 160],
+      pos3: [160, window.innerHeight - 180],
+      size3: [160, 160],
+    };
+
+    function measurePinnedCenter(graphicEl, stickyEl, stickyTopPx) {
+      if (!graphicEl || !stickyEl) return null;
+      const gRect = graphicEl.getBoundingClientRect();
+      const sRect = stickyEl.getBoundingClientRect();
+      // Use offsetWidth/offsetHeight so CSS transform: rotate(-30deg) on mobile never inflates the size by 1.366x
+      const w = graphicEl.offsetWidth || gRect.width;
+      const h = graphicEl.offsetHeight || gRect.height;
+      if (w <= 0 || sRect.height <= 0) return null;
+      const cx = gRect.left + gRect.width * 0.5;
+      const cy = stickyTopPx + (gRect.top + gRect.height * 0.5 - sRect.top);
+      return { pos: [cx, cy], size: [w, h] };
+    }
+
+    function measureLiquidMorph() {
+      const vw = window.innerWidth;
+      const vh = getViewportHeight();
+      const isMob = vw <= 1024;
+      const stickyTopPx = isMob ? 16 : 0;
+
+      geom.vw = vw;
+      geom.vh = vh;
+      geom.isMobileOrTablet = isMob;
+
+      if (heroSection) {
+        const hr = heroSection.getBoundingClientRect();
+        geom.heroTop = hr.top + window.scrollY;
+        const hEff = heroSection.offsetHeight - vh;
+        geom.heroEffH = hEff > 0 ? hEff : vh * 2.8;
+      }
+
+      // Shape 0 anchor: center of #hero-canvas-sticky (#logo center) + exact #Union bounding rect
+      if (heroSticky) {
+        const cRect = heroSticky.getBoundingClientRect();
+        if (cRect.width > 0 && cRect.height > 0) {
+          geom.pos0 = [cRect.left + cRect.width * 0.5, cRect.top + cRect.height * 0.5];
+          const s = Math.min(cRect.width / 1920, cRect.height / 1080);
+          geom.size0 = [180 * s, 180 * s];
+          geom.unionPos = [
+            cRect.left + cRect.width * 0.5 + (226.5 + 733 - 960) * s,
+            cRect.top + cRect.height * 0.5 + (460.5 + 80 - 540) * s,
+          ];
+          geom.unionSize = [1466 * s, 160 * s];
+        }
+      }
+
+      if (aboutSection) {
+        const r = aboutSection.getBoundingClientRect();
+        geom.aboutTop = r.top + window.scrollY;
+        geom.aboutHeight = aboutSection.offsetHeight;
+      }
+      const p1 = measurePinnedCenter(aboutGraphic, aboutSticky, stickyTopPx);
+      if (p1) {
+        geom.pos1 = p1.pos;
+        geom.size1 = p1.size;
+      }
+
+      if (isMob && worksSection) {
+        const r = worksSection.getBoundingClientRect();
+        geom.worksTop = r.top + window.scrollY;
+        geom.worksHeight = worksSection.offsetHeight;
+        const p2 = measurePinnedCenter(worksMobileGraphic, worksMobileList, stickyTopPx);
+        if (p2) {
+          geom.pos2 = p2.pos;
+          geom.size2 = p2.size;
+        }
+      } else if (worksDesktopPinned) {
+        const r = worksDesktopPinned.getBoundingClientRect();
+        geom.worksTop = r.top + window.scrollY;
+        geom.worksHeight = worksDesktopPinned.offsetHeight;
+        const p2 = measurePinnedCenter(worksDesktopGraphic, worksStickyFrame, 0);
+        if (p2) {
+          geom.pos2 = p2.pos;
+          geom.size2 = p2.size;
+        }
+      }
+
+      if (contactSection) {
+        const r = contactSection.getBoundingClientRect();
+        geom.contactTop = r.top + window.scrollY;
+        geom.contactHeight = contactSection.offsetHeight;
+      }
+      const p3 = measurePinnedCenter(contactGraphic, contactSticky, stickyTopPx);
+      if (p3) {
+        geom.pos3 = p3.pos;
+        geom.size3 = p3.size;
+      }
+    }
+
+    const heroDropsBuf = new Float32Array(36);
+    let nextMorphState = {
+      active: false,
+      glassAlpha: 0,
+      heroMode: 0,
+      heroPoolRadius: 0,
+      heroDrops: heroDropsBuf,
+    };
+
+    function buildBezierControls(posA, posB, isMob, curveDir) {
+      const dx = posB[0] - posA[0];
+      const dy = posB[1] - posA[1];
+      if (isMob) {
+        const swing = geom.vw * 0.24 * curveDir;
+        return {
+          ctrl1: [posA[0] + swing, posA[1] + Math.max(90, dy * 0.35)],
+          ctrl2: [posB[0] - swing * 0.65, posB[1] - Math.max(100, dy * 0.35)],
+        };
+      }
+      return {
+        ctrl1: [posA[0] + dx * 0.15, posA[1] + Math.max(130, Math.abs(dy) * 0.55)],
+        ctrl2: [posB[0] - dx * 0.35, posB[1] - Math.max(130, Math.abs(dy) * 0.45)],
+      };
+    }
+
+    function readLiquidMorph(scrollY, vh) {
+      const isMob = geom.isMobileOrTablet;
+      const heroP = clamp01((scrollY - geom.heroTop) / Math.max(1, geom.heroEffH));
+
+      const aboutScrollH = Math.max(1, geom.aboutHeight - vh);
+      const worksEffTop = geom.worksTop;
+      const worksEffH = Math.max(1, geom.worksHeight - vh);
+
+      const contactEffTop = geom.contactTop;
+      const contactEffH = Math.max(1, geom.contactHeight - vh);
+
+      const degToRad = Math.PI / 180;
+      const rot1Deg = isMob ? 0 : (parseFloat(aboutCard && aboutCard.style.getPropertyValue('--about-hand-rotate')) || -90);
+      const rot2Deg = isMob ? 90 : (parseFloat(worksStickyFrame && worksStickyFrame.style.getPropertyValue('--works-hand-rotate')) || 0);
+      const rot3Deg = parseFloat(contactCard && contactCard.style.getPropertyValue('--contact-head-rotate')) || 0;
+
+      // ────────────────────────────────────────────────────────────────────────
+      // Persistent Sculpted Crystal Glass Orchestrator (symmetric forward & scroll-back!)
+      // Yellow text fades in FIRST (p: 0.00->0.09 while 100% pinned), then liquid merges underneath (p: 0.08->0.28).
+      // ────────────────────────────────────────────────────────────────────────
+      const t1StreamStart = geom.heroTop + geom.heroEffH * 0.56;
+      const t1ArriveEnd = geom.aboutTop + aboutScrollH * 0.28;
+
+      const t2StartScroll = geom.aboutTop + aboutScrollH * 0.78;
+      const t2ArriveEnd = worksEffTop + worksEffH * 0.28;
+
+      const t3StartScroll = worksEffTop + worksEffH * 0.78;
+      const t3ArriveEnd = contactEffTop + contactEffH * 0.28;
+
+      // Stage 1: Hero (#Union -> "I'm"/"Chen" fade -> "Tomas" merge -> #logo) -> Stream -> About Hand
+      if (scrollY <= t1ArriveEnd) {
+        let T = 0;
+        if (scrollY > t1StreamStart) {
+          const span = Math.max(1, t1ArriveEnd - t1StreamStart);
+          T = clamp01((scrollY - t1StreamStart) / span);
+        }
+        const ctrls = buildBezierControls(geom.unionPos, geom.pos1, isMob, -1);
+        nextMorphState = {
+          active: true,
+          shapeIdxA: 0,
+          shapeIdxB: 1,
+          progress: T,
+          glassAlpha: 1.0,
+          heroP,
+          posA: geom.unionPos,
+          sizeA: geom.unionSize,
+          rotA: 0,
+          posB: geom.pos1,
+          sizeB: geom.size1,
+          rotB: rot1Deg * degToRad,
+          ctrl1: ctrls.ctrl1,
+          ctrl2: ctrls.ctrl2,
+        };
+        return;
+      }
+
+      // Stage 2: About Reading Plateau (Persistent Sculpted Crystal About Hand behind "What I do")
+      if (scrollY < t2StartScroll) {
+        const ctrls = buildBezierControls(geom.unionPos, geom.pos1, isMob, -1);
+        nextMorphState = {
+          active: true,
+          shapeIdxA: 0,
+          shapeIdxB: 1,
+          progress: 1.0,
+          glassAlpha: 1.0,
+          heroP: 1,
+          posA: geom.unionPos,
+          sizeA: geom.unionSize,
+          rotA: 0,
+          posB: geom.pos1,
+          sizeB: geom.size1,
+          rotB: rot1Deg * degToRad,
+          ctrl1: ctrls.ctrl1,
+          ctrl2: ctrls.ctrl2,
+        };
+        return;
+      }
+
+      // Stage 3: Transition 2 (About Hand -> Cohesive Ribbon -> Works Hand)
+      if (scrollY <= t2ArriveEnd) {
+        const span = Math.max(1, t2ArriveEnd - t2StartScroll);
+        const T = clamp01((scrollY - t2StartScroll) / span);
+        const ctrls = buildBezierControls(geom.pos1, geom.pos2, isMob, 1);
+        nextMorphState = {
+          active: true,
+          shapeIdxA: 1,
+          shapeIdxB: 2,
+          progress: T,
+          glassAlpha: 1.0,
+          posA: geom.pos1,
+          sizeA: geom.size1,
+          rotA: rot1Deg * degToRad,
+          posB: geom.pos2,
+          sizeB: geom.size2,
+          rotB: rot2Deg * degToRad,
+          ctrl1: ctrls.ctrl1,
+          ctrl2: ctrls.ctrl2,
+        };
+        return;
+      }
+
+      // Stage 4: Works Reading Plateau (Persistent Sculpted Crystal Works Hand behind "The Works")
+      if (scrollY < t3StartScroll) {
+        const ctrls = buildBezierControls(geom.pos1, geom.pos2, isMob, 1);
+        nextMorphState = {
+          active: true,
+          shapeIdxA: 1,
+          shapeIdxB: 2,
+          progress: 1.0,
+          glassAlpha: 1.0,
+          posA: geom.pos1,
+          sizeA: geom.size1,
+          rotA: rot1Deg * degToRad,
+          posB: geom.pos2,
+          sizeB: geom.size2,
+          rotB: rot2Deg * degToRad,
+          ctrl1: ctrls.ctrl1,
+          ctrl2: ctrls.ctrl2,
+        };
+        return;
+      }
+
+      // Stage 5: Transition 3 (Works Hand -> Cohesive Ribbon -> Contact Head)
+      if (scrollY <= t3ArriveEnd) {
+        const span = Math.max(1, t3ArriveEnd - t3StartScroll);
+        const T = clamp01((scrollY - t3StartScroll) / span);
+        const ctrls = buildBezierControls(geom.pos2, geom.pos3, isMob, -1);
+        nextMorphState = {
+          active: true,
+          shapeIdxA: 2,
+          shapeIdxB: 3,
+          progress: T,
+          glassAlpha: 1.0,
+          posA: geom.pos2,
+          sizeA: geom.size2,
+          rotA: rot2Deg * degToRad,
+          posB: geom.pos3,
+          sizeB: geom.size3,
+          rotB: rot3Deg * degToRad,
+          ctrl1: ctrls.ctrl1,
+          ctrl2: ctrls.ctrl2,
+        };
+        return;
+      }
+
+      // Stage 6: Contact Reading Plateau (Persistent Sculpted Crystal Contact Head behind "Who I am")
+      const ctrls3 = buildBezierControls(geom.pos2, geom.pos3, isMob, -1);
+      nextMorphState = {
+        active: true,
+        shapeIdxA: 2,
+        shapeIdxB: 3,
+        progress: 1.0,
+        glassAlpha: 1.0,
+        posA: geom.pos2,
+        sizeA: geom.size2,
+        rotA: rot2Deg * degToRad,
+        posB: geom.pos3,
+        sizeB: geom.size3,
+        rotB: rot3Deg * degToRad,
+        ctrl1: ctrls3.ctrl1,
+        ctrl2: ctrls3.ctrl2,
+      };
+    }
+
+    function writeLiquidMorph() {
+      if (window.heroBubbleInstance && window.heroBubbleInstance.updateLiquidMorph) {
+        window.heroBubbleInstance.updateLiquidMorph(nextMorphState);
+      }
+    }
+
+    ScrollEngine.register({
+      measure: measureLiquidMorph,
+      read: readLiquidMorph,
+      write: writeLiquidMorph,
     });
   })();
 

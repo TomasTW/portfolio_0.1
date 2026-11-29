@@ -792,7 +792,7 @@ p.body-small {
    ========================================================================== */
 
 .hero-canvas-section {
-  height: 380vh;
+  height: 240vh;
   min-height: 100svh;
   overflow: visible;
   padding: 64px 0;
@@ -824,6 +824,50 @@ p.body-small {
   pointer-events: none;
 }
 
+#liquid-morph-layer {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  pointer-events: none;
+  z-index: 4;
+  display: block;
+}
+
+/* When WebGL2 sculpted crystal glass is active, hide halftone base SVGs so crystal glass IS the silhouette */
+body.liquid-glass-active .about-graphic-container .gyro-layer-base,
+body.liquid-glass-active .work-graphic-wrap .gyro-layer-base,
+body.liquid-glass-active .works-list-hand .gyro-layer-base,
+body.liquid-glass-active .contact-graphic-container .gyro-layer-base {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
+
+/* Desktop Works: fade right edge of scrolling cards via transparent mask-image so sculpted Works Hand at z-index: 4 is never covered */
+body.liquid-glass-active .work-card {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 66%, transparent 94%);
+  mask-image: linear-gradient(to right, #000 0%, #000 66%, transparent 94%);
+}
+body.liquid-glass-active .works-fade-gradient {
+  display: none !important;
+}
+
+#liquid-morph-canvas {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  display: block !important;
+  opacity: 1 !important;
+  background: transparent !important;
+  transition: opacity 0.25s ease;
+}
+
+body.modal-is-open #liquid-morph-layer,
+body.modal-is-open #liquid-morph-canvas {
+  opacity: 0 !important;
+}
+
 #hero-bubble-img {
   pointer-events: none;
   display: block;
@@ -843,7 +887,6 @@ p.body-small {
   pointer-events: none;
   z-index: 1;
   transition: opacity 0.25s ease;
-  animation: hero-glitch-pulse 4s infinite ease-in-out;
   will-change: transform, opacity;
 }
 
@@ -852,8 +895,6 @@ p.body-small {
   height: 100%;
   object-fit: contain;
   display: block;
-  animation: hero-glitch-jitter 4s infinite ease-in-out;
-  will-change: transform;
 }
 
 /* ==========================================================================
@@ -864,13 +905,13 @@ p.body-small {
    ABOUT SECTION — Exact Reference Frame Layout & Interactive Skill Slider
    ========================================================================== */
 .about {
-  height: 200vh;
+  height: 165vh;
   position: relative;
   background-color: transparent;
   color: transparent;
   z-index: 5;
-  /* Desktop: overlap with the last 70vh of hero so About starts appearing smoothly */
-  margin-top: -70vh;
+  /* Desktop: overlap with the last 35vh of hero for snappy transition */
+  margin-top: -35vh;
 }
 
 .about-card {
@@ -999,6 +1040,10 @@ p.body-small {
   will-change: transform;
 }
 
+.about-graphic-container .gyro-layer-text .about-hand-graphic {
+  transform: rotate(calc(var(--about-hand-rotate, -90deg) + 24deg));
+}
+
 
 /* Footer Category Links — slides in from right.
    Uses vw units so translateX is viewport-relative on all screen sizes. */
@@ -1006,14 +1051,14 @@ p.body-small {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 24px;
+  gap: clamp(6px, 2.8vw - 22px, 24px);
   margin: 0;
   padding: 0;
 }
 
 .category-item {
   font-family: var(--typography-body-md-family);
-  font-size: var(--typography-body-md-size);
+  font-size: clamp(11px, 1.05vw, var(--typography-body-md-size));
   font-weight: var(--typography-body-md-weight);
   line-height: var(--typography-body-md-line-height);
   color: var(--color-bg-surface-secondary-default);
@@ -1052,7 +1097,7 @@ p.body-small {
   align-items: flex-start;
   gap: 16px;
   width: max-content;
-  max-width: 100%;
+  max-width: calc(100% - 210px);
 }
 
 .about-skills-category,
@@ -1138,10 +1183,10 @@ p.body-small {
 }
 
 .works-desktop-pinned {
-  height: 350vh;
-  height: 350svh;
-  min-height: 350vh;
-  min-height: 350svh;
+  height: 270vh;
+  height: 270svh;
+  min-height: 270vh;
+  min-height: 270svh;
   position: relative;
   display: block;
 }
@@ -2305,7 +2350,7 @@ p.body-small {
 }
 
 .contact {
-  height: 170vh;
+  height: 145vh;
   padding: 0;
   position: relative;
   width: 100%;
@@ -2390,8 +2435,19 @@ p.body-small {
   background-color: transparent;
   flex-shrink: 0;
   border: none;
+  z-index: 25;
   opacity: var(--contact-head-opacity, 0);
   will-change: opacity;
+}
+
+.contact-graphic-container .gyro-layer-text {
+  opacity: var(--contact-text-opacity, 1);
+  will-change: opacity;
+}
+
+/* Legacy static #Union coated glass removed — replaced directly by HD live WebGL2 liquid glass */
+#Union {
+  display: none !important;
 }
 
 .contact-hand-graphic {
@@ -2770,89 +2826,7 @@ p.body-small {
 
 /* (Webview banner styles removed — banner no longer shown) */
 
-/* ==========================================================================
-   11. KEYFRAME ANIMATIONS (GLITCH & MICRO-ANIMATIONS)
-   ========================================================================== */
-
-@keyframes hero-glitch-pulse {
-
-  0%,
-  100% {
-    opacity: 1;
-  }
-
-  15% {
-    opacity: 1;
-  }
-
-  16% {
-    opacity: 0.85;
-  }
-
-  18% {
-    opacity: 0.9;
-  }
-
-  20% {
-    opacity: 1;
-  }
-
-  55% {
-    opacity: 1;
-  }
-
-  56% {
-    opacity: 0.88;
-  }
-
-  58% {
-    opacity: 0.92;
-  }
-
-  60% {
-    opacity: 1;
-  }
-}
-
-@keyframes hero-glitch-jitter {
-
-  0%,
-  100% {
-    transform: translate(0, 0);
-  }
-
-  15% {
-    transform: translate(0, 0);
-  }
-
-  16% {
-    transform: translate(-3px, 1px) skewX(-2deg);
-  }
-
-  18% {
-    transform: translate(3px, -1px) skewX(2deg);
-  }
-
-  20% {
-    transform: translate(0, 0);
-  }
-
-  55% {
-    transform: translate(0, 0);
-  }
-
-  56% {
-    transform: translate(2px, -2px) skewX(1deg);
-  }
-
-  58% {
-    transform: translate(-2px, 2px) skewX(-1deg);
-  }
-
-  60% {
-    transform: translate(0, 0);
-  }
-}
+/* (Yellow text glitch keyframes removed) */
 
 @keyframes mobileNavTwistUp {
   0% {
@@ -2932,8 +2906,8 @@ p.body-small {
   /* Pinned scroll sections on tablet with scroll-driven enter/exit and magnetic hold */
   .about,
   .works {
-    height: 220svh;
-    min-height: 220svh;
+    height: 270svh;
+    min-height: 270svh;
     max-height: none;
     position: relative;
     padding: 0;
@@ -2944,8 +2918,8 @@ p.body-small {
   }
 
   .contact {
-    height: 180svh;
-    min-height: 180svh;
+    height: 250svh;
+    min-height: 250svh;
     max-height: none;
     position: relative;
     width: 100%;
@@ -3160,6 +3134,10 @@ p.body-small {
     transform: none;
   }
 
+  .about-graphic-container .gyro-layer-text .about-hand-graphic {
+    transform: none;
+  }
+
   /* Bottom Area - clearance above bottom navbar */
   .about-details-footer,
   .about-card-bottom {
@@ -3184,6 +3162,7 @@ p.body-small {
     flex-direction: column;
     gap: 16px;
     width: 100%;
+    max-width: 100%;
     align-items: flex-start;
     text-align: left;
   }
@@ -3202,7 +3181,7 @@ p.body-small {
     justify-content: space-between;
     align-items: center;
     width: 100%;
-    gap: clamp(4px, 0.8vw, 8px);
+    gap: clamp(4px, 0.8vw, 12px);
     flex-wrap: nowrap;
     white-space: nowrap;
     padding: 0;
@@ -3210,7 +3189,7 @@ p.body-small {
 
   .category-item {
     font-family: var(--typography-body-md-family), sans-serif;
-    font-size: var(--font-clamp-nav-link);
+    font-size: clamp(10px, 1.35vw, 13px);
     font-weight: var(--typography-body-md-weight);
     line-height: var(--typography-body-md-line-height);
     color: var(--color-text-primary-default);
@@ -3219,7 +3198,7 @@ p.body-small {
 
   .category-divider {
     font-family: var(--typography-body-md-family), sans-serif;
-    font-size: var(--font-clamp-nav-link);
+    font-size: clamp(10px, 1.35vw, 13px);
     color: var(--color-border-secondary-default);
     white-space: nowrap;
   }
@@ -4181,8 +4160,8 @@ p.body-small {
 /* Mobile responsive styles */
 @media (max-width: 768px) {
   .contact {
-    height: 200svh;
-    min-height: 200svh;
+    height: 270svh;
+    min-height: 270svh;
     max-height: none;
     position: relative;
     display: block;
@@ -4499,10 +4478,14 @@ p.body-small {
     margin: 0;
   }
 
+  .hero-canvas-section {
+    height: 300svh;
+  }
+
   .about,
   .works {
-    height: 140svh;
-    min-height: 140svh;
+    height: 290svh;
+    min-height: 290svh;
     max-height: none;
     position: relative;
     padding: 0;
@@ -4513,14 +4496,15 @@ p.body-small {
   }
 
   .contact {
-    height: 120svh;
-    min-height: 120svh;
+    height: 270svh;
+    min-height: 270svh;
     max-height: none;
     position: relative;
     width: 100%;
     clear: both;
     z-index: 10;
-    padding: 0;
+    /* Reserve 16px bottom padding matching top:16px + height:calc(100dvh - 32px) so .contact-sticky NEVER unpins/bumps up at scroll bottom */
+    padding: 0 0 16px 0;
     margin: 0;
     background: transparent;
     display: block;
@@ -4766,6 +4750,10 @@ p.body-small {
     transform: none;
   }
 
+  .about-graphic-container .gyro-layer-text .about-hand-graphic {
+    transform: none;
+  }
+
   /* Bottom Area: Skills & Bio */
   .about-details-footer,
   .about-card-bottom {
@@ -4790,6 +4778,7 @@ p.body-small {
     flex-direction: column;
     gap: 16px;
     width: 100%;
+    max-width: 100%;
     text-align: left;
   }
 
@@ -4872,10 +4861,6 @@ p.body-small {
 }
 
 @media (max-width: 441px) {
-  .contact {
-    padding: 40px 0;
-  }
-
   .container {
     padding-left: 0px;
     padding-right: 0px;
