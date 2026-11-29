@@ -296,26 +296,24 @@ window.refreshLayoutEngine = refreshLayoutEngine;
       });
     }
 
-    // Dynamically anchor hero_graphic.svg exactly 16px below the bottom of "I'm Tomas Chen"
+    // Dynamically anchor hero_base/hero_text.svg exactly 8px below the visual bottom of "I'm Tomas Chen"
     function updateHeroIndicatorPosition() {
       const indicator = document.getElementById('hero-scroll-indicator');
       if (!indicator || !container) return;
 
-      const textEl = svgEl.querySelector('#Union') || svgEl.querySelector('#Vector');
-      if (!textEl) return;
-
-      const textRect = textEl.getBoundingClientRect();
-      const containerRect = container.getBoundingClientRect();
-
-      if (textRect.height > 0 && containerRect.height > 0) {
-        // Top loop of hero_graphic.svg starts at Y = 40px in 400px viewBox (10% of box height)
+      const cw = container.clientWidth;
+      const ch = container.clientHeight;
+      if (cw > 0 && ch > 0) {
+        // Analytic bottom of "I'm Tomas Chen" coated liquid glass (#Union_bg_0: Y = 460.5 + 159.09 = 619.59 in 1920x1080 viewBox).
+        // Immune to #Union display:none and scroll-time #hero-svg scale transforms.
+        const s = Math.min(cw / 1920, ch / 1080);
+        const unionBottomFromCenter = (619.59 - 540) * s;
+        // Topmost yellow pixel of hero_base.svg arrow cap sits at Y = 39.335 in 400x400 viewBox
         const indicatorHeight = indicator.offsetHeight || 200;
-        const topLoopOffset = indicatorHeight * 0.10;
-        const gap = 16; // 16px compact gap between bottom of letters and top of yellow loop
+        const topLoopOffset = indicatorHeight * (39.335 / 400);
+        const gap = 8; // Exact 8px visualized spacing below "I'm Tomas Chen"
 
-        const containerCenterY = containerRect.top + containerRect.height / 2;
-        const svgScale = (svgEl.getBoundingClientRect().width / containerRect.width) || 1;
-        const offsetPx = quantise(((textRect.bottom - containerCenterY) / svgScale) + gap - topLoopOffset);
+        const offsetPx = quantise(unionBottomFromCenter + gap - topLoopOffset);
         indicator.style.top = `calc(50% + ${offsetPx}px)`;
         if (!indicator.style.transform) indicator.style.transform = 'translate3d(-50%, 0, 0)';
       }

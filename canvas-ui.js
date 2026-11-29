@@ -13,12 +13,24 @@
 
   // Desktop breakpoint
   const MIN_DESKTOP_WIDTH = 1025;
+  const MOBILE_OR_TABLET_UA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet|Silk/i;
+  const WEBVIEW_UA = /Line\/|FBAN|FBAV|Instagram|MicroMessenger|Twitter|LinkedInApp|\bwv\b/i;
 
   function isDesktopPointerDevice() {
     if (window.innerWidth < MIN_DESKTOP_WIDTH) return false;
-    const isCoarse = window.matchMedia && (window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches);
+    if (window.isWebView || (document.body && document.body.classList.contains('is-webview'))) return false;
+    const ua = navigator.userAgent || '';
+    if (MOBILE_OR_TABLET_UA.test(ua) || WEBVIEW_UA.test(ua)) return false;
+    if (navigator.userAgentData && navigator.userAgentData.mobile) return false;
+    if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) return false;
     const hasTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints && navigator.maxTouchPoints > 0);
-    return !isCoarse && !hasTouch;
+    if (hasTouch) return false;
+    if (window.matchMedia) {
+      const isFineHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+      const hasCoarse = window.matchMedia('(pointer: coarse), (hover: none), (any-pointer: coarse)').matches;
+      if (!isFineHover || hasCoarse) return false;
+    }
+    return true;
   }
 
   const DEFAULTS = {
@@ -761,6 +773,35 @@ void main () {
     let lastHeight = window.innerHeight;
     let resizeTimer = null;
 
+    function clearPaintTargets() {
+      [paintRead, paintWrite].forEach(target => {
+        if (!target) return;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+        gl.viewport(0, 0, paintWidth, paintHeight);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+
+    function deactivateCanvas() {
+      visible = false;
+      running = false;
+      pointer.active = 0;
+      pointer.target = 0;
+      activeUntil = 0;
+      paintSeeded = false;
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      clearPaintTargets();
+      canvas.style.opacity = '0';
+      canvas.style.display = 'none';
+      canvas.classList.add('no-transition');
+      canvas.style.transition = 'none';
+    }
+
     function handleViewportResize() {
       const currentWidth = window.innerWidth;
       const currentHeight = window.innerHeight;
@@ -776,15 +817,11 @@ void main () {
       lastHeight = currentHeight;
 
       if (isDesktopPointerDevice()) {
+        canvas.style.display = '';
         syncCanvasSize();
         if (visible) start();
       } else {
-        canvas.style.opacity = '0';
-        if (raf) {
-          cancelAnimationFrame(raf);
-          raf = null;
-        }
-        running = false;
+        deactivateCanvas();
       }
     }
 
@@ -800,8 +837,15 @@ void main () {
     window.addEventListener('resize', onViewportChange, { passive: true });
     window.addEventListener('orientationchange', onViewportChange, { passive: true });
 
-    // Pointer event tracking over the full black card background
+    // Pointer event tracking over the full black card background (strictly desktop mouse only)
     function onPointerMove(event) {
+      if (event.pointerType && event.pointerType !== 'mouse') {
+        if (pointer.target !== 0) {
+          pointer.target = 0;
+          wake();
+        }
+        return;
+      }
       if (!isDesktopPointerDevice() || !visible) {
         if (pointer.target !== 0) {
           pointer.target = 0;
@@ -851,24 +895,22 @@ void main () {
       wake();
     }
 
+    function onTouchDetected() {
+      deactivateCanvas();
+    }
+
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('pointerleave', onPointerLeave, { passive: true });
+    window.addEventListener('touchstart', onTouchDetected, { passive: true });
 
     // Public API exposed on window for app.js
     window.canvasUIInstance = {
       setVisible(val, immediate) {
         if (!isDesktopPointerDevice()) {
-          visible = false;
-          running = false;
-          if (raf) {
-            cancelAnimationFrame(raf);
-            raf = null;
-          }
-          canvas.style.opacity = '0';
-          canvas.classList.add('no-transition');
-          canvas.style.transition = 'none';
+          deactivateCanvas();
           return;
         }
+        canvas.style.display = '';
         const nextVisible = Boolean(val);
         if (visible === nextVisible && !immediate) return;
         visible = nextVisible;
@@ -889,6 +931,11 @@ void main () {
         wake();
       },
       resize() {
+        if (!isDesktopPointerDevice()) {
+          deactivateCanvas();
+          return;
+        }
+        canvas.style.display = '';
         syncCanvasSize();
         start();
       },
@@ -898,6 +945,7 @@ void main () {
         motionQuery.removeEventListener('change', onMotionChange);
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('pointerleave', onPointerLeave);
+        window.removeEventListener('touchstart', onTouchDetected);
         gl.deleteTexture(contentTexture);
         gl.deleteTexture(textMaskTexture);
         gl.deleteTexture(brushMaskTexture);
@@ -914,21 +962,37 @@ void main () {
   }
 
   let initialized = false;
+  function hideCanvasOnNonDesktop() {
+    const canvas = document.getElementById('canvas-ui-bg');
+    if (canvas && !isDesktopPointerDevice()) {
+      canvas.style.display = 'none';
+      canvas.style.opacity = '0';
+    }
+  }
+
   function startIfDesktop() {
     if (initialized) return;
-    if (!isDesktopPointerDevice()) return;
+    if (!isDesktopPointerDevice()) {
+      hideCanvasOnNonDesktop();
+      return;
+    }
+    const canvas = document.getElementById('canvas-ui-bg');
+    if (canvas) canvas.style.display = '';
     initialized = true;
     initCanvasUI();
   }
 
   function scheduleInit() {
     if (!isDesktopPointerDevice()) {
+      hideCanvasOnNonDesktop();
       let lastInitWidth = window.innerWidth;
       window.addEventListener('resize', () => {
         if (window.innerWidth !== lastInitWidth) {
           lastInitWidth = window.innerWidth;
           if (!initialized && isDesktopPointerDevice()) {
             startIfDesktop();
+          } else if (!isDesktopPointerDevice()) {
+            hideCanvasOnNonDesktop();
           }
         }
       }, { passive: true });

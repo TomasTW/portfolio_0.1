@@ -873,10 +873,10 @@ body.modal-is-open #liquid-morph-canvas {
   display: block;
 }
 
-/* Hero Scroll Indicator Graphic (hero_graphic.svg) */
+/* Hero Scroll Indicator Graphic (hero_graphic.svg) — zero-CLS 8px visual spacing below "I'm Tomas Chen" */
 .hero-scroll-indicator {
   position: absolute;
-  top: calc(50% + 40px);
+  top: calc(50% + min((100vw - 80px) * 0.041453, (100svh - 80px) * 0.073694) - 7.73px);
   left: 50%;
   transform: translateX(-50%);
   width: 160px;
@@ -3076,6 +3076,10 @@ body.modal-is-open #liquid-morph-canvas {
     height: 300px;
   }
 
+  .hero-scroll-indicator {
+    top: calc(50% + min((100vw - 32px) * 0.041453, (100svh - 32px) * 0.073694) - 21.5px);
+  }
+
   .about-content-area {
     order: 3;
     position: absolute;
@@ -4459,6 +4463,10 @@ body.modal-is-open #liquid-morph-canvas {
   .contact-graphic-container {
     width: 200px;
     height: 200px;
+  }
+
+  .hero-scroll-indicator {
+    top: calc(50% + min((100vw - 32px) * 0.041453, (100dvh - 32px) * 0.073694) - 11.67px);
   }
 
   .about-details-grid,
