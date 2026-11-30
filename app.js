@@ -152,6 +152,9 @@ function updateStableVh(force) {
 updateStableVh(true);
 
 function handleDebouncedResize() {
+  // Always request an immediate ScrollEngine tick so live iOS toolbar collapse/expand
+  // updates Hero 8px indicator & liquid glass anchors on the very next frame
+  if (window.ScrollEngine) window.ScrollEngine.requestTick();
   if (resizeDebounceTimer) clearTimeout(resizeDebounceTimer);
   resizeDebounceTimer = setTimeout(() => {
     updateStableVh(false);
@@ -351,10 +354,28 @@ window.refreshLayoutEngine = refreshLayoutEngine;
     let nextIndicatorVisible = 'visible';
     let nextIndicatorPointerEvents = 'auto';
 
+    let lastHeroContainerH = 0;
+    let nextIndicatorTopStyle = '';
+
     function readHero(scrollY, vh) {
       if (!section) return;
       const scrolled = Math.max(0, scrollY - heroSectionTop);
       nextHeroProgress = clamp01(scrolled / heroEffectiveHeight);
+
+      // Recompute Hero 8px scroll indicator offset live if .hero-canvas-sticky height changed (iOS toolbar collapse/expand)
+      const cw = container.clientWidth;
+      const ch = container.clientHeight;
+      if (ch > 0 && ch !== lastHeroContainerH) {
+        lastHeroContainerH = ch;
+        const indicator = document.getElementById('hero-scroll-indicator');
+        if (indicator && cw > 0) {
+          const s = Math.min(cw / 1920, ch / 1080);
+          const unionBottomFromCenter = (619.59 - 540) * s;
+          const indicatorHeight = indicator.offsetHeight || 200;
+          const topLoopOffset = indicatorHeight * (39.335 / 400);
+          nextIndicatorTopStyle = `calc(50% + ${quantise(unionBottomFromCenter + 8 - topLoopOffset)}px)`;
+        }
+      }
 
       // Clamp to DURATION_S - 0.001s to prevent -3.0s % 3.0s wrap-around back to frame 0
       nextHeroSeekTime = Math.min(DURATION_S - 0.001, nextHeroProgress * DURATION_S);
@@ -388,6 +409,9 @@ window.refreshLayoutEngine = refreshLayoutEngine;
 
       const indicator = document.getElementById('hero-scroll-indicator');
       if (indicator) {
+        if (nextIndicatorTopStyle) {
+          indicator.style.top = nextIndicatorTopStyle;
+        }
         indicator.style.opacity = nextIndicatorOpacity;
         indicator.style.pointerEvents = nextIndicatorPointerEvents;
         indicator.style.visibility = nextIndicatorVisible;
@@ -1800,7 +1824,7 @@ document.addEventListener('DOMContentLoaded', () => {
       size3: [160, 160],
     };
 
-    function measurePinnedCenter(graphicEl, stickyEl, stickyTopPx) {
+    function measurePinnedCenter(graphicEl, stickyEl, lx, ly) {
       if (!graphicEl || !stickyEl) return null;
       const gRect = graphicEl.getBoundingClientRect();
       const sRect = stickyEl.getBoundingClientRect();
@@ -1808,20 +1832,63 @@ document.addEventListener('DOMContentLoaded', () => {
       const w = graphicEl.offsetWidth || gRect.width;
       const h = graphicEl.offsetHeight || gRect.height;
       if (w <= 0 || sRect.height <= 0) return null;
-      const cx = gRect.left + gRect.width * 0.5;
-      const cy = stickyTopPx + (gRect.top + gRect.height * 0.5 - sRect.top);
+      // Read live computed CSS sticky top (handles Dynamic Island / Notch env(safe-area-inset-top) = 59px, not hardcoded 16px)
+      const stickyTopPx = parseFloat(getComputedStyle(stickyEl).top) || 0;
+      const cx = gRect.left + gRect.width * 0.5 - lx;
+      const cy = stickyTopPx + (gRect.top + gRect.height * 0.5 - sRect.top) - ly;
       return { pos: [cx, cy], size: [w, h] };
+    }
+
+    function syncLiveMorphAnchors() {
+      const morphLayer = document.getElementById('liquid-morph-layer');
+      const lRect = morphLayer ? morphLayer.getBoundingClientRect() : null;
+      const lx = lRect ? lRect.left : 0;
+      const ly = lRect ? lRect.top : 0;
+      const isMob = window.innerWidth <= 1024;
+      geom.vw = (lRect && lRect.width) || window.innerWidth;
+      geom.vh = (lRect && lRect.height) || getViewportHeight();
+      geom.isMobileOrTablet = isMob;
+
+      // Live Hero #Union anchor from .hero-canvas-sticky (tracks iOS Chrome/Safari toolbar collapse/expand to 0.0px!)
+      if (heroSticky) {
+        const cRect = heroSticky.getBoundingClientRect();
+        if (cRect.width > 0 && cRect.height > 0) {
+          const s = Math.min(cRect.width / 1920, cRect.height / 1080);
+          geom.pos0 = [cRect.left + cRect.width * 0.5 - lx, cRect.top + cRect.height * 0.5 - ly];
+          geom.size0 = [180 * s, 180 * s];
+          geom.unionPos = [
+            cRect.left + cRect.width * 0.5 + (226.5 + 733 - 960) * s - lx,
+            cRect.top + cRect.height * 0.5 + (460.5 + 80 - 540) * s - ly,
+          ];
+          geom.unionSize = [1466 * s, 160 * s];
+        }
+      }
+
+      const p1 = measurePinnedCenter(aboutGraphic, aboutSticky, lx, ly);
+      if (p1) {
+        geom.pos1 = p1.pos;
+        geom.size1 = p1.size;
+      }
+
+      const p2 = isMob
+        ? measurePinnedCenter(worksMobileGraphic, worksMobileList, lx, ly)
+        : measurePinnedCenter(worksDesktopGraphic, worksStickyFrame, lx, ly);
+      if (p2) {
+        geom.pos2 = p2.pos;
+        geom.size2 = p2.size;
+      }
+
+      const p3 = measurePinnedCenter(contactGraphic, contactSticky, lx, ly);
+      if (p3) {
+        geom.pos3 = p3.pos;
+        geom.size3 = p3.size;
+      }
     }
 
     function measureLiquidMorph() {
       const vw = window.innerWidth;
       const vh = getViewportHeight();
       const isMob = vw <= 1024;
-      const stickyTopPx = isMob ? 16 : 0;
-
-      geom.vw = vw;
-      geom.vh = vh;
-      geom.isMobileOrTablet = isMob;
 
       if (heroSection) {
         const hr = heroSection.getBoundingClientRect();
@@ -1830,50 +1897,20 @@ document.addEventListener('DOMContentLoaded', () => {
         geom.heroEffH = hEff > 0 ? hEff : vh * 2.8;
       }
 
-      // Shape 0 anchor: center of #hero-canvas-sticky (#logo center) + exact #Union bounding rect
-      if (heroSticky) {
-        const cRect = heroSticky.getBoundingClientRect();
-        if (cRect.width > 0 && cRect.height > 0) {
-          geom.pos0 = [cRect.left + cRect.width * 0.5, cRect.top + cRect.height * 0.5];
-          const s = Math.min(cRect.width / 1920, cRect.height / 1080);
-          geom.size0 = [180 * s, 180 * s];
-          geom.unionPos = [
-            cRect.left + cRect.width * 0.5 + (226.5 + 733 - 960) * s,
-            cRect.top + cRect.height * 0.5 + (460.5 + 80 - 540) * s,
-          ];
-          geom.unionSize = [1466 * s, 160 * s];
-        }
-      }
-
       if (aboutSection) {
         const r = aboutSection.getBoundingClientRect();
         geom.aboutTop = r.top + window.scrollY;
         geom.aboutHeight = aboutSection.offsetHeight;
-      }
-      const p1 = measurePinnedCenter(aboutGraphic, aboutSticky, stickyTopPx);
-      if (p1) {
-        geom.pos1 = p1.pos;
-        geom.size1 = p1.size;
       }
 
       if (isMob && worksSection) {
         const r = worksSection.getBoundingClientRect();
         geom.worksTop = r.top + window.scrollY;
         geom.worksHeight = worksSection.offsetHeight;
-        const p2 = measurePinnedCenter(worksMobileGraphic, worksMobileList, stickyTopPx);
-        if (p2) {
-          geom.pos2 = p2.pos;
-          geom.size2 = p2.size;
-        }
       } else if (worksDesktopPinned) {
         const r = worksDesktopPinned.getBoundingClientRect();
         geom.worksTop = r.top + window.scrollY;
         geom.worksHeight = worksDesktopPinned.offsetHeight;
-        const p2 = measurePinnedCenter(worksDesktopGraphic, worksStickyFrame, 0);
-        if (p2) {
-          geom.pos2 = p2.pos;
-          geom.size2 = p2.size;
-        }
       }
 
       if (contactSection) {
@@ -1881,11 +1918,8 @@ document.addEventListener('DOMContentLoaded', () => {
         geom.contactTop = r.top + window.scrollY;
         geom.contactHeight = contactSection.offsetHeight;
       }
-      const p3 = measurePinnedCenter(contactGraphic, contactSticky, stickyTopPx);
-      if (p3) {
-        geom.pos3 = p3.pos;
-        geom.size3 = p3.size;
-      }
+
+      syncLiveMorphAnchors();
     }
 
     const heroDropsBuf = new Float32Array(36);
@@ -1914,6 +1948,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function readLiquidMorph(scrollY, vh) {
+      // Refresh live anchor rects in ScrollEngine's batched read phase (0.0px lock across iOS toolbar collapse/expand & Dynamic Island!)
+      syncLiveMorphAnchors();
       const isMob = geom.isMobileOrTablet;
       const heroP = clamp01((scrollY - geom.heroTop) / Math.max(1, geom.heroEffH));
 
@@ -2367,17 +2403,6 @@ document.addEventListener('DOMContentLoaded', () => {
             desktopNavbar.classList.remove('no-transition');
           }
           desktopNavbar.classList.remove('visible');
-        }
-      }
-
-      if (window.canvasUIInstance) {
-        const isCoarse = window.matchMedia && (window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches);
-        const hasTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints && navigator.maxTouchPoints > 0);
-        const isDesktop = window.innerWidth >= 1025 && !isCoarse && !hasTouch;
-        if (!isDesktop) {
-          try { window.canvasUIInstance.setVisible(false, true); } catch (e) { }
-        } else {
-          window.canvasUIInstance.setVisible(nextInTargetSections, !nextInTargetSections);
         }
       }
 
@@ -3189,19 +3214,76 @@ document.addEventListener('DOMContentLoaded', () => {
   (function initWebViewDegradation() {
     if (!window.isWebView) return;
 
-    // 1. Prevent canvas-ui WebGL from initializing (already hidden via CSS .is-webview)
-    //    Also prevent the JS instance from doing any work
-    if (window.canvasUIInstance) {
-      try { window.canvasUIInstance.setVisible(false, true); } catch (e) { }
-    }
-
-    // 2. Reduce will-change on heavy SVG elements to free compositor memory
+    // Reduce will-change on heavy SVG elements to free compositor memory
     const heroSvg = document.querySelector('.hero-canvas-sticky svg');
     if (heroSvg) {
       heroSvg.style.willChange = 'auto';
     }
 
     // (Banner removed — portfolio works well enough in webviews without prompting)
+  })();
+
+  // --- Deferred Below-the-Fold Media Hydrator (Zero 3G/4G Hero Bandwidth Contention) ---
+  (function initDeferredBelowFoldMedia() {
+    let hydratedUi = false;
+    let baseObserverStarted = false;
+
+    function hydrateUiAssets() {
+      if (hydratedUi) return;
+      hydratedUi = true;
+      document.querySelectorAll('img[data-defer-src]').forEach(img => {
+        const src = img.getAttribute('data-defer-src');
+        if (src) {
+          img.setAttribute('src', src);
+          img.removeAttribute('data-defer-src');
+        }
+      });
+    }
+
+    function hydrateBaseFallbackIfNeeded() {
+      if (baseObserverStarted) return;
+      if (document.body.classList.contains('liquid-glass-active')) return;
+      const baseImgs = Array.from(document.querySelectorAll('img[data-defer-base-src]'));
+      if (!baseImgs.length) return;
+      baseObserverStarted = true;
+
+      const loadImg = (img) => {
+        if (document.body.classList.contains('liquid-glass-active')) return;
+        const src = img.getAttribute('data-defer-base-src');
+        if (src) {
+          img.setAttribute('src', src);
+          img.removeAttribute('data-defer-base-src');
+        }
+      };
+
+      if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach(entry => {
+            if (entry.isIntersecting) {
+              loadImg(entry.target);
+              io.unobserve(entry.target);
+            }
+          });
+        }, { rootMargin: '250px 0px' });
+        baseImgs.forEach(img => io.observe(img));
+      } else {
+        baseImgs.forEach(loadImg);
+      }
+    }
+
+    function onFirstScroll() {
+      if (window.scrollY <= 10) return;
+      window.removeEventListener('scroll', onFirstScroll, { passive: true });
+      hydrateUiAssets();
+      hydrateBaseFallbackIfNeeded();
+    }
+
+    if (window.scrollY > 10) {
+      hydrateUiAssets();
+      hydrateBaseFallbackIfNeeded();
+    } else {
+      window.addEventListener('scroll', onFirstScroll, { passive: true });
+    }
   })();
 
   // Scroll animations are wired up — sections can show through to the hero again.

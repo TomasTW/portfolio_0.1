@@ -23,6 +23,90 @@
     });
   </script>
   <style>
+    @layer base, layout, components, responsive;
+    @layer base {
+      :root {
+        --color-bg-surface-primary-default: #202020;
+        --color-text-primary-default: #f1f1f1;
+        --mobile-safe-top: max(16px, env(safe-area-inset-top, 16px));
+        --mobile-card-inset-top: var(--mobile-safe-top);
+        --mobile-card-top: var(--mobile-safe-top);
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html { background-color: #202020; color: #f1f1f1; overflow-x: clip; }
+      body { position: relative; overflow-x: clip; min-height: 100vh; min-height: 100svh; background-color: #202020; }
+      body::before {
+        content: '';
+        position: fixed;
+        top: 0; left: 0; width: 100%; height: 100%;
+        background-image: url('img/640/hero_bg.webp');
+        background-image: -webkit-image-set(url('img/640/hero_bg.webp') 1x, url('img/960/hero_bg.webp') 2x);
+        background-image: image-set(url('img/640/hero_bg.webp') 1x, url('img/960/hero_bg.webp') 2x);
+        background-size: cover; background-position: center; background-repeat: no-repeat;
+        z-index: 0; pointer-events: none; transform: translateZ(0);
+      }
+      @media (min-width: 769px) {
+        body::before {
+          background-image: url('img/1280/hero_bg.webp');
+          background-image: -webkit-image-set(url('img/1280/hero_bg.webp') 1x, url('hero_bg.webp') 2x);
+          background-image: image-set(url('img/1280/hero_bg.webp') 1x, url('hero_bg.webp') 2x);
+        }
+      }
+      picture { display: contents; }
+      picture > source { display: none; }
+    }
+    @layer layout {
+      .mobile-navbar, .desktop-navbar { display: none; }
+      .hero-canvas-sticky {
+        position: fixed; top: 40px; left: 40px;
+        width: calc(100% - 80px); height: calc(100vh - 80px); height: calc(100svh - 80px);
+        overflow: hidden; display: flex; align-items: center; justify-content: center;
+        background: transparent; z-index: 1; box-sizing: border-box;
+        transform: translate3d(0, 0, 0);
+      }
+    }
+    @layer components {
+      .hero-canvas-section { height: 240vh; min-height: 100svh; padding: 64px 0; position: relative; background: transparent; }
+      #hero-svg {
+        position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+        width: 100%; height: 100%; object-fit: contain; display: block;
+        z-index: 2; opacity: 0; transition: opacity 0.25s ease;
+      }
+      #hero-svg.is-loaded { opacity: 1; }
+      #liquid-morph-layer { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; pointer-events: none; z-index: 4; display: block; }
+      #liquid-morph-canvas { width: 100%; height: 100%; pointer-events: none; display: block !important; opacity: 1 !important; background: transparent !important; }
+      .gyro-card { position: relative; display: flex; align-items: center; justify-content: center; overflow: visible; }
+      .gyro-layer-base, .gyro-layer-text { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+      .gyro-layer-base img, .gyro-layer-text img { width: 100%; height: 100%; object-fit: contain; display: block; }
+      .hero-scroll-indicator {
+        position: absolute;
+        top: calc(50% + min((100vw - 80px) * 0.041453, (100svh - 80px) * 0.073694) - 7.73px);
+        left: 50%; transform: translateX(-50%);
+        width: 160px; height: 160px; display: flex; align-items: center; justify-content: center;
+        pointer-events: none; z-index: 1;
+      }
+      .hero-hand-graphic { width: 100%; height: 100%; object-fit: contain; display: block; }
+      .works-mobile-list, .image-lightbox { display: none; }
+    }
+    @layer responsive {
+      @media (max-width: 1024px) {
+        .hero-canvas-section { height: 380vh; min-height: 100svh; overflow: hidden; padding: 0; }
+        .hero-canvas-sticky { top: 16px; left: 16px; right: 16px; bottom: 16px; width: auto; height: auto; min-height: 0; }
+        .hero-scroll-indicator, .hero-hand-graphic { width: 300px; height: 300px; }
+        .hero-scroll-indicator { top: calc(50% + min((100vw - 32px) * 0.041453, (100svh - 32px) * 0.073694) - 21.5px); }
+        .works-desktop-pinned { display: none; }
+        .works-mobile-list { display: flex; }
+      }
+      @media (max-width: 767px) {
+        .hero-canvas-section { height: 300svh; }
+        .hero-canvas-sticky { top: var(--mobile-card-inset-top, 16px); left: 16px; right: 16px; bottom: 16px; }
+        .hero-scroll-indicator {
+          width: 200px; height: 200px;
+          top: calc(50% + min((100vw - 32px) * 0.041453, (100dvh - 32px) * 0.073694) - 11.67px);
+        }
+        .hero-hand-graphic { width: 100%; height: 100%; }
+      }
+    }
     /* Before app.js runs, early scrollers see a plain dark page, not sections over the clouds */
     html.is-booting .about,
     html.is-booting .works,
@@ -36,14 +120,15 @@
   <link rel="icon" type="image/png" sizes="32x32" href="icons/web_tab.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="dns-prefetch" href="https://fonts.googleapis.com">
   <link rel="preload" as="image" href="hero_base.svg" type="image/svg+xml" fetchpriority="high">
   <!-- Hero backdrop preload, kept in sync with the body::before breakpoints in style.css. -->
   <link rel="preload" as="image" media="(max-width: 768px)" href="img/640/hero_bg.webp"
     imagesrcset="img/640/hero_bg.webp 1x, img/960/hero_bg.webp 2x" type="image/webp" fetchpriority="high">
   <link rel="preload" as="image" media="(min-width: 769px)" href="img/1280/hero_bg.webp"
     imagesrcset="img/1280/hero_bg.webp 1x, hero_bg.webp 2x" type="image/webp" fetchpriority="high">
-  <link rel="stylesheet" href="style.css">
+  <link rel="preload" as="style" href="style.css">
+  <link rel="stylesheet" href="style.css" media="print" onload="this.media='all';if(window.ScrollEngine){window.ScrollEngine.measureAll();window.ScrollEngine.requestTick();}">
+  <noscript><link rel="stylesheet" href="style.css"></noscript>
   <link rel="stylesheet"
     href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700;800;900&family=DM+Sans:wght@400;500;700&display=swap"
     media="print" onload="this.media='all'">
@@ -149,9 +234,6 @@
     </div>
   </section>
 
-  <!-- Canvas UI WebGL2 Background (Desktop only for About, Works, and Contact black background area) -->
-  <canvas id="canvas-ui-bg" class="canvas-ui-bg" aria-hidden="true"></canvas>
-
   <!-- ABOUT SECTION -->
   <section id="about" class="about">
     <div class="about-sticky">
@@ -169,10 +251,10 @@
             <!-- Center Hand Graphic -->
             <div class="about-graphic-container gyro-card">
               <div class="gyro-layer-base">
-                <img src="about_base.svg" alt="What I Do pointing hand graphic" class="about-hand-graphic" width="200" height="200" loading="lazy" decoding="async">
+                <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-base-src="about_base.svg" alt="What I Do pointing hand graphic" class="about-hand-graphic" width="200" height="200" loading="lazy" decoding="async" fetchpriority="low">
               </div>
               <div class="gyro-layer-text" aria-hidden="true">
-                <img src="about_text.svg" alt="What I Do text" class="about-hand-graphic" width="200" height="200" loading="lazy" decoding="async">
+                <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-src="about_text.svg" alt="What I Do text" class="about-hand-graphic" width="200" height="200" loading="lazy" decoding="async" fetchpriority="low">
               </div>
             </div>
           </div><!-- /.about-graphic-layer -->
@@ -180,13 +262,13 @@
 
         <!-- Tool Icons Row — directly above the categories footer -->
         <div class="about-tools-sidebar">
-          <img src="icons/skill-icons_illustrator.svg" alt="Adobe Illustrator" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async">
-          <img src="icons/skill-icons_photoshop.svg" alt="Adobe Photoshop" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async">
-          <img src="icons/skill-icons_ndesign.svg" alt="Adobe InDesign" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async">
-          <img src="icons/skill-icons_figma-dark.svg" alt="Figma" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async">
-          <img src="icons/skill-icons_figma-dark-1.svg" alt="Gemini" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async">
-          <img src="icons/skill-icons_slack.svg" alt="Slack" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async">
-          <img src="icons/skill-icons_framer.svg" alt="Framer" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async">
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-src="icons/skill-icons_illustrator.svg" alt="Adobe Illustrator" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async" fetchpriority="low">
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-src="icons/skill-icons_photoshop.svg" alt="Adobe Photoshop" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async" fetchpriority="low">
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-src="icons/skill-icons_ndesign.svg" alt="Adobe InDesign" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async" fetchpriority="low">
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-src="icons/skill-icons_figma-dark.svg" alt="Figma" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async" fetchpriority="low">
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-src="icons/skill-icons_figma-dark-1.svg" alt="Gemini" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async" fetchpriority="low">
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-src="icons/skill-icons_slack.svg" alt="Slack" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async" fetchpriority="low">
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-src="icons/skill-icons_framer.svg" alt="Framer" class="about-tool-icon" width="24" height="24" loading="lazy" decoding="async" fetchpriority="low">
         </div>
 
         <!-- Bottom Area: Skills + Bio -->
@@ -331,10 +413,10 @@
 
         <div class="work-graphic-wrap gyro-card">
           <div class="gyro-layer-base">
-            <img src="works_base.svg" alt="The Works Hand Graphic" class="works-hand-svg" width="200" height="200" loading="lazy" decoding="async">
+            <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-base-src="works_base.svg" alt="The Works Hand Graphic" class="works-hand-svg" width="200" height="200" loading="lazy" decoding="async" fetchpriority="low">
           </div>
           <div class="gyro-layer-text" aria-hidden="true">
-            <img src="works_text.svg" alt="The Works" class="works-hand-svg" width="200" height="200" loading="lazy" decoding="async">
+            <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-src="works_text.svg" alt="The Works" class="works-hand-svg" width="200" height="200" loading="lazy" decoding="async" fetchpriority="low">
           </div>
         </div>
       </div><!-- /.works-sticky-frame -->
@@ -368,10 +450,10 @@
       <!-- "The Works" hand anchors the bottom of the list -->
       <div class="works-list-hand gyro-card">
         <div class="gyro-layer-base">
-          <img src="works_base.svg" alt="The Works Fist Graphic" class="works-hand-svg" width="200" height="200" loading="lazy" decoding="async">
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-base-src="works_base.svg" alt="The Works Fist Graphic" class="works-hand-svg" width="200" height="200" loading="lazy" decoding="async" fetchpriority="low">
         </div>
         <div class="gyro-layer-text" aria-hidden="true">
-          <img src="works_text.svg" alt="The Works Text" class="works-hand-svg" width="200" height="200" loading="lazy" decoding="async">
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-src="works_text.svg" alt="The Works Text" class="works-hand-svg" width="200" height="200" loading="lazy" decoding="async" fetchpriority="low">
         </div>
       </div>
 
@@ -422,10 +504,10 @@
           <!-- Graphic (Desktop/Tablet/Mobile) -->
           <div class="contact-graphic-container gyro-card">
             <div class="gyro-layer-base">
-              <img src="contact_base.svg" alt="Contact Profile Avatar" class="contact-hand-graphic" width="200" height="200" loading="lazy" decoding="async">
+              <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-base-src="contact_base.svg" alt="Contact Profile Avatar" class="contact-hand-graphic" width="200" height="200" loading="lazy" decoding="async" fetchpriority="low">
             </div>
             <div class="gyro-layer-text" aria-hidden="true">
-              <img src="contact_text.svg" alt="Who I Am Text" class="contact-hand-graphic" width="200" height="200" loading="lazy" decoding="async">
+              <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-defer-src="contact_text.svg" alt="Who I Am Text" class="contact-hand-graphic" width="200" height="200" loading="lazy" decoding="async" fetchpriority="low">
             </div>
           </div>
 
@@ -1418,7 +1500,6 @@
     </div>
   </div>
 
-  <script defer src="canvas-ui.js"></script>
   <script defer src="hero-bubble.js"></script>
   <script defer src="app.js?v=svg-scroll"></script>
 </body>

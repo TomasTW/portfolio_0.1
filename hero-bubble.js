@@ -74,6 +74,12 @@ uniform float uTexResB;
 uniform vec2 uCtrl1;        // Cubic Bezier control point 1
 uniform vec2 uCtrl2;        // Cubic Bezier control point 2
 
+// Interactive viscous wake uniforms (6 decaying wake nodes)
+uniform vec4 uWakePos[6];   // xy = pos (px), z = radius (px), w = energy [0..1]
+uniform vec4 uWakeVel[6];   // xy = elastic viscous stretch (px), z = age (s), w = norm speed
+uniform float uWakeTotal;   // max wake energy (0.0 fast-paths rest state)
+uniform float uWakeTime;    // active wake shimmer clock (s)
+
 float rnd3D (vec3 p) {
   return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453123);
 }
@@ -139,14 +145,33 @@ float sampleShapeSDF (
 
   vec2 clampedUv = clamp(uv, vec2(0.005), vec2(0.995));
   if (alphaMode > 0.5) {
-    // GPU-smoothed HD alpha field: bilinearly smooth, zero 8-bit Chamfer stair-stepping
-    float a = texture(sdfTex, clampedUv).a;
-    // Empty pixels far from any letter return large positive distance so waves never spawn phantom splashes
+    // Early-out outside Hero text bounding box
+    if (outsidePx > 2.0) {
+      return 48.0 + outsidePx;
+    }
+    // Cross-browser GPU 13-tap Gaussian disc smoothing (identical glossy 3D crystal bevel on iOS WebKit & Desktop Chrome)
+    vec2 tStep = vec2(1.0 / (texRes > 120.0 ? 1024.0 : 512.0), 1.0 / texRes);
+    float r1 = texRes > 120.0 ? 2.0 : 1.3;
+    float r2 = texRes > 120.0 ? 4.4 : 2.7;
+    float a = texture(sdfTex, clampedUv).a * 0.20;
+    a += texture(sdfTex, clamp(clampedUv + vec2( r1, 0.0) * tStep, 0.003, 0.997)).a * 0.10;
+    a += texture(sdfTex, clamp(clampedUv + vec2(-r1, 0.0) * tStep, 0.003, 0.997)).a * 0.10;
+    a += texture(sdfTex, clamp(clampedUv + vec2(0.0,  r1) * tStep, 0.003, 0.997)).a * 0.10;
+    a += texture(sdfTex, clamp(clampedUv + vec2(0.0, -r1) * tStep, 0.003, 0.997)).a * 0.10;
+    float d2 = r2 * 0.7071;
+    a += texture(sdfTex, clamp(clampedUv + vec2( r2, 0.0) * tStep, 0.003, 0.997)).a * 0.05;
+    a += texture(sdfTex, clamp(clampedUv + vec2(-r2, 0.0) * tStep, 0.003, 0.997)).a * 0.05;
+    a += texture(sdfTex, clamp(clampedUv + vec2(0.0,  r2) * tStep, 0.003, 0.997)).a * 0.05;
+    a += texture(sdfTex, clamp(clampedUv + vec2(0.0, -r2) * tStep, 0.003, 0.997)).a * 0.05;
+    a += texture(sdfTex, clamp(clampedUv + vec2( d2,  d2) * tStep, 0.003, 0.997)).a * 0.05;
+    a += texture(sdfTex, clamp(clampedUv + vec2(-d2,  d2) * tStep, 0.003, 0.997)).a * 0.05;
+    a += texture(sdfTex, clamp(clampedUv + vec2( d2, -d2) * tStep, 0.003, 0.997)).a * 0.05;
+    a += texture(sdfTex, clamp(clampedUv + vec2(-d2, -d2) * tStep, 0.003, 0.997)).a * 0.05;
     if (a < 0.015) {
       return 48.0 + outsidePx;
     }
     float pxPerTexel = min(fullSize.x, fullSize.y) / texRes;
-    float sdPx = (0.44 - a) * (16.0 * pxPerTexel);
+    float sdPx = (0.48 - a) * (18.0 * pxPerTexel);
     return sdPx + outsidePx;
   }
 
@@ -157,14 +182,81 @@ float sampleShapeSDF (
   return sdTexels * pxPerTexel + outsidePx;
 }
 
-float evalTotalSDF (vec2 p) {
+// Single-pass viscous wake field + exact analytic gradients (eliminates 4x shader loop duplication)
+void evalWakeField (
+  vec2 p,
+  out vec2 warpOffset,
+  out float rippleOffset,
+  out vec2 rippleGrad,
+  out float dMeniscus,
+  out vec2 meniscusGrad,
+  out float disturb
+) {
+  warpOffset = vec2(0.0);
+  rippleOffset = 0.0;
+  rippleGrad = vec2(0.0);
+  dMeniscus = 1e5;
+  meniscusGrad = vec2(0.0);
+  disturb = 0.0;
+  if (uWakeTotal < 0.001) return;
+
+  for (int i = 0; i < 6; i++) {
+    float en = uWakePos[i].w;
+    if (en < 0.002) continue;
+    vec2 wPos = uWakePos[i].xy;
+    float wRad = max(uWakePos[i].z, 16.0);
+    vec2 diff = p - wPos;
+    float dist2 = dot(diff, diff);
+    if (dist2 > wRad * wRad * 5.76) continue;
+
+    float invR2 = 1.0 / (wRad * wRad);
+    float g = exp(-dist2 * invR2 * 1.45);
+    vec2 vel = uWakeVel[i].xy;
+    float age = uWakeVel[i].z;
+
+    // Viscous domain stretch along swipe velocity + subtle radial liquid displacement bulge
+    warpOffset += vel * g + diff * (0.22 * en * g);
+
+    // Radial surface ripple + analytic gradient
+    float dist = sqrt(dist2);
+    vec2 rDir = dist > 0.001 ? (diff / dist) : vec2(0.0);
+    float env = exp(-dist / (wRad * 0.96)) * en * 6.5;
+    float phase = dist * 0.20 - age * 15.0;
+    rippleOffset += sin(phase) * env;
+    rippleGrad += rDir * (cos(phase) * 0.20 * env);
+
+    // Cohesive meniscus lobe + exact smin gradient: grad(smin(a,b,k)) = mix(gB, gA, h)
+    float vLen = length(vel);
+    vec2 pullCenter = wPos + (vLen > 0.2 ? (vel * 0.50) : vec2(0.0));
+    float lobeR = (12.0 + 20.0 * en) * clamp(wRad / 68.0, 0.72, 1.35);
+    vec2 mDiff = p - pullCenter;
+    float mDist = length(mDiff);
+    float dLobe = mDist - lobeR;
+    vec2 gLobe = mDist > 0.001 ? (mDiff / mDist) : vec2(0.0);
+    float k = 28.0;
+    float h = clamp(0.5 + 0.5 * (dLobe - dMeniscus) / k, 0.0, 1.0);
+    dMeniscus = mix(dLobe, dMeniscus, h) - k * h * (1.0 - h);
+    meniscusGrad = mix(gLobe, meniscusGrad, h);
+
+    disturb += g * en;
+  }
+
+  // Soft-clip combined warp so stacked nodes stretch smoothly without folding the SDF
+  float wLen = length(warpOffset);
+  if (wLen > 0.001) {
+    float clampedLen = (wLen * 56.0) / (wLen + 56.0);
+    warpOffset *= clampedLen / wLen;
+  }
+}
+
+float evalBaseSDF (vec2 pw) {
   float T = clamp(uProgress, 0.0, 1.0);
   float dTotal = 1e5;
 
   // 1. Source Shape A (live Hero text/#logo HD alpha field or About/Works Hand SDF; melts & drains over T in [0.0, 0.56])
   if (T < 0.58) {
     float meltA = smoothstep(0.02, 0.48, T);
-    vec2 relA = p - uPosA;
+    vec2 relA = pw - uPosA;
     float normY = clamp(relA.y / max(uSizeA.y * 0.5, 1.0), -1.0, 1.5);
     float funnelPinch = 1.0 + meltA * 0.55 * smoothstep(-0.6, 1.0, normY);
     float gravitySag = -pow(meltA, 1.25) * 46.0 * smoothstep(-0.8, 0.9, normY);
@@ -174,7 +266,7 @@ float evalTotalSDF (vec2 p) {
     // Gate surface ripples strictly to pixels near the actual liquid body — mathematically impossible to create stray splashes
     float surfaceMaskA = smoothstep(14.0, -4.0, rawDA);
     float liquidWaveA = (
-      sin(p.x * 0.042 + uTime * 2.4) * cos(p.y * 0.042 - uTime * 1.9)
+      sin(pw.x * 0.042 + uTime * 2.4) * cos(pw.y * 0.042 - uTime * 1.9)
     ) * (9.0 * sin(meltA * 3.14159265) * surfaceMaskA);
 
     float drainA = pow(meltA, 1.55) * 48.0;
@@ -205,7 +297,7 @@ float evalTotalSDF (vec2 p) {
       float localEnv = smoothstep(0.0, 0.08, nodeT) * (1.0 - 0.25 * smoothstep(0.88, 1.0, nodeT));
       float radius = (34.0 * profile * streamEnv * localEnv) + 6.0 * streamEnv;
 
-      float dDrop = length(p - nodePos) - radius;
+      float dDrop = length(pw - nodePos) - radius;
       dStream = smin(dStream, dDrop, 38.0);
     }
 
@@ -217,13 +309,13 @@ float evalTotalSDF (vec2 p) {
   if (T > 0.30) {
     float formB = smoothstep(0.32, 0.78, T);
     float meltB = 1.0 - formB;
-    vec2 relB = p - uPosB;
+    vec2 relB = pw - uPosB;
 
     vec2 warpedPB = uPosB + relB * (1.0 + meltB * 0.20);
     float rawDB = sampleShapeSDF(uSdfB, warpedPB, uPosB, uSizeB, uRotB, uTexPadScaleB, uTexResB, 0.0);
     float surfaceMaskB = smoothstep(14.0, -4.0, rawDB);
     float liquidWaveB = (
-      sin(p.x * 0.048 - uTime * 2.2) * cos(p.y * 0.048 + uTime * 1.8)
+      sin(pw.x * 0.048 - uTime * 2.2) * cos(pw.y * 0.048 + uTime * 1.8)
     ) * (9.0 * sin(formB * 3.14159265) * surfaceMaskB);
 
     float fillB = pow(meltB, 1.5) * 48.0;
@@ -286,7 +378,33 @@ void main () {
 
   // Screen pixel coordinate (top-left origin matching getBoundingClientRect)
   vec2 p = vUv * uViewport;
-  float d0 = evalTotalSDF(p);
+  vec2 wakeWarp;
+  float wakeRipple;
+  vec2 wakeRippleGrad;
+  float dWakeMeniscus;
+  vec2 wakeMeniscusGrad;
+  float wakeDisturb;
+  evalWakeField(p, wakeWarp, wakeRipple, wakeRippleGrad, dWakeMeniscus, wakeMeniscusGrad, wakeDisturb);
+
+  vec2 pw = p - wakeWarp;
+  float dBase = evalBaseSDF(pw);
+  float d0 = dBase;
+  float rippleMask = 0.0;
+  float meniscusBlendH = 1.0;
+
+  if (uWakeTotal > 0.001 && wakeDisturb > 0.002) {
+    rippleMask = smoothstep(18.0, -6.0, d0);
+    d0 += wakeRipple * rippleMask;
+
+    float edgeGate = smoothstep(26.0, -4.0, d0);
+    float meniscusPull = clamp(wakeDisturb, 0.0, 1.0);
+    float dMeniscusGated = max(dWakeMeniscus, d0 - 19.0 * meniscusPull);
+    float meniscusK = 30.0 * clamp(uWakeTotal, 0.0, 1.0) * edgeGate;
+    if (meniscusK > 0.1) {
+      meniscusBlendH = clamp(0.5 + 0.5 * (dMeniscusGated - d0) / meniscusK, 0.0, 1.0);
+      d0 = mix(dMeniscusGated, d0, meniscusBlendH) - meniscusK * meniscusBlendH * (1.0 - meniscusBlendH);
+    }
+  }
 
   // Fast early exit outside liquid glass contour
   if (d0 > 1.8) {
@@ -299,11 +417,34 @@ void main () {
   float bevelR = 22.0;
   float d = clamp(-d0 / bevelR, 0.0, 1.0);
 
-  // Analytic finite-difference gradient for silky-smooth 3D glass normals
+  // Finite-difference base gradient + exact analytic wake/meniscus gradient
   float eps = 2.0;
-  float dRight = clamp(-evalTotalSDF(p + vec2(eps, 0.0)) / bevelR, 0.0, 1.0);
-  float dDown  = clamp(-evalTotalSDF(p + vec2(0.0, eps)) / bevelR, 0.0, 1.0);
-  vec2 grad = vec2(dRight - d, dDown - d) * 2.2;
+  float dBaseC = clamp(-dBase / bevelR, 0.0, 1.0);
+  float dRight = clamp(-evalBaseSDF(pw + vec2(eps, 0.0)) / bevelR, 0.0, 1.0);
+  float dDown  = clamp(-evalBaseSDF(pw + vec2(0.0, eps)) / bevelR, 0.0, 1.0);
+  vec2 grad = vec2(dRight - dBaseC, dDown - dBaseC) * 2.2;
+
+  float wakeShimmer = 0.0;
+  vec2 shimmerTilt = vec2(0.0);
+  if (uWakeTotal > 0.001 && wakeDisturb > 0.002) {
+    float bevelSlope = smoothstep(-bevelR - 2.0, -bevelR + 4.0, d0);
+    float gScale = (eps / bevelR) * 2.2 * bevelSlope;
+    vec2 rGrad = grad - (wakeRippleGrad * rippleMask) * gScale;
+    vec2 mGrad = -wakeMeniscusGrad * gScale;
+    grad = mix(mGrad, rGrad, meniscusBlendH);
+
+    float dMask = clamp(wakeDisturb, 0.0, 1.0);
+    if (dMask > 0.004) {
+      float caustic1 = 0.5 + 0.5 * sin(p.x * 0.11 + p.y * 0.09 - uWakeTime * 10.5 - wakeRipple * 0.85);
+      float caustic2 = 0.5 + 0.5 * cos(p.x * 0.08 - p.y * 0.12 + uWakeTime * 8.2 + wakeRipple * 0.65);
+      wakeShimmer = dMask * (0.14 + 0.32 * caustic1 * caustic2);
+      shimmerTilt = vec2(
+        sin(p.x * 0.14 - uWakeTime * 9.0) * cos(p.y * 0.11 + uWakeTime * 7.0),
+        cos(p.x * 0.12 + uWakeTime * 8.0) * sin(p.y * 0.14 - uWakeTime * 6.5)
+      ) * (0.30 * dMask);
+    }
+  }
+  vec2 pRelief = pw;
 
   // Sculpted 3D inner crystal relief (fingers, hair, facial features) fades in smoothly as shape solidifies
   float T = clamp(uProgress, 0.0, 1.0);
@@ -312,14 +453,14 @@ void main () {
   float reliefMask = 0.0;
   if (uAlphaModeA < 0.5 && T < 0.36) {
     float wA = 1.0 - smoothstep(0.02, 0.34, T);
-    vec3 rA = sampleShapeRelief(uSdfA, p, uPosA, uSizeA, uRotA, uTexPadScaleA);
+    vec3 rA = sampleShapeRelief(uSdfA, pRelief, uPosA, uSizeA, uRotA, uTexPadScaleA);
     reliefGrad += rA.xy * wA;
     reliefHeight += rA.z * wA;
     reliefMask = max(reliefMask, wA);
   }
   if (T > 0.42) {
     float wB = smoothstep(0.46, 0.84, T);
-    vec3 rB = sampleShapeRelief(uSdfB, p, uPosB, uSizeB, uRotB, uTexPadScaleB);
+    vec3 rB = sampleShapeRelief(uSdfB, pRelief, uPosB, uSizeB, uRotB, uTexPadScaleB);
     reliefGrad += rB.xy * wB;
     reliefHeight += rB.z * wB;
     reliefMask = max(reliefMask, wB);
@@ -327,8 +468,8 @@ void main () {
 
   float z = sqrt(max(0.02, 1.0 - (1.0 - d) * (1.0 - d)));
   vec3 n = normalize(vec3(
-    -grad.x * 4.6 - reliefGrad.x * 3.2,
-    -grad.y * 4.6 - reliefGrad.y * 3.2,
+    -grad.x * 4.6 - reliefGrad.x * 3.2 + shimmerTilt.x,
+    -grad.y * 4.6 - reliefGrad.y * 3.2 + shimmerTilt.y,
     z * 1.55
   ));
 
@@ -349,7 +490,7 @@ void main () {
   vec3 neutralCrystal = vec3(0.97, 0.97, 0.97);
 
   float fade = cov * clamp(uGlassAlpha, 0.0, 1.0);
-  float totalSpec = spec1 * 1.45 + spec2 + spec3;
+  float totalSpec = spec1 * 1.45 + spec2 + spec3 + wakeShimmer * 0.85;
   vec3 light = glints * 0.30 +
                vec3(totalSpec) +
                neutralCrystal * (0.84 * edge + innerDome);
@@ -360,37 +501,100 @@ void main () {
   outColor = vec4(light * a, a);
 }`;
 
-  function createShader(gl, type, src) {
-    const s = gl.createShader(type);
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      console.error('Shader compile error:', gl.getShaderInfoLog(s));
-      gl.deleteShader(s);
-      return null;
-    }
-    return s;
-  }
-
-  function createProgram(gl, vsSrc, fsSrc) {
-    const vs = createShader(gl, gl.VERTEX_SHADER, vsSrc);
-    const fs = createShader(gl, gl.FRAGMENT_SHADER, fsSrc);
-    if (!vs || !fs) return null;
+  function createProgramAsync(gl, vsSrc, fsSrc, onReady) {
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(vs, vsSrc);
+    gl.compileShader(vs);
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(fs, fsSrc);
+    gl.compileShader(fs);
     const p = gl.createProgram();
     gl.attachShader(p, vs);
     gl.attachShader(p, fs);
     gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-      console.error('Program link error:', gl.getProgramInfoLog(p));
-      gl.deleteProgram(p);
-      return null;
+
+    const parallelExt = gl.getExtension('KHR_parallel_shader_compile');
+    const finish = () => {
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+          console.error('VS compile error:', gl.getShaderInfoLog(vs));
+        }
+        if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+          console.error('FS compile error:', gl.getShaderInfoLog(fs));
+        }
+        console.error('Program link error:', gl.getProgramInfoLog(p));
+        gl.deleteProgram(p);
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        onReady(null);
+        return;
+      }
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      onReady(p);
+    };
+
+    if (parallelExt) {
+      const poll = () => {
+        if (gl.getProgramParameter(p, parallelExt.COMPLETION_STATUS_KHR)) {
+          setTimeout(finish, 0);
+        } else {
+          requestAnimationFrame(poll);
+        }
+      };
+      requestAnimationFrame(poll);
+    } else {
+      setTimeout(finish, 0);
     }
-    return p;
   }
 
-  // Fast 2-pass Signed Distance Field (d_out - d_in) encoded around 0.5 in R channel.
-  // Supports watertight silhouette extraction for halftone line-art SVGs (dilation -> exterior BFS flood fill -> erosion).
-  function computeSignedDistanceFieldFromCanvas(canvas, maxDist, closeHalftoneGaps = false) {
+  // O(1)-per-pixel separable box morphological dilation / erosion (40x faster than O(R^2) nested loops)
+  function morphBoxSeparable(src, width, height, radius, targetVal) {
+    const total = width * height;
+    const tmp = new Uint8Array(total);
+    const dst = new Uint8Array(total);
+    const fillDefault = targetVal ? 0 : 1;
+    tmp.fill(fillDefault);
+    dst.fill(fillDefault);
+
+    // Horizontal sliding window
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      let count = 0;
+      const initEnd = Math.min(width - 1, radius);
+      for (let x = 0; x <= initEnd; x++) {
+        if (src[row + x] === targetVal) count++;
+      }
+      for (let x = 0; x < width; x++) {
+        if (count > 0) tmp[row + x] = targetVal;
+        const outX = x - radius;
+        const inX = x + radius + 1;
+        if (outX >= 0 && src[row + outX] === targetVal) count--;
+        if (inX < width && src[row + inX] === targetVal) count++;
+      }
+    }
+
+    // Vertical sliding window
+    for (let x = 0; x < width; x++) {
+      let count = 0;
+      const initEnd = Math.min(height - 1, radius);
+      for (let y = 0; y <= initEnd; y++) {
+        if (tmp[y * width + x] === targetVal) count++;
+      }
+      for (let y = 0; y < height; y++) {
+        if (count > 0) dst[y * width + x] = targetVal;
+        const outY = y - radius;
+        const inY = y + radius + 1;
+        if (outY >= 0 && tmp[outY * width + x] === targetVal) count--;
+        if (inY < height && tmp[inY * width + x] === targetVal) count++;
+      }
+    }
+    return dst;
+  }
+
+  // Chunked, yielding 2-pass Signed Distance Field (d_out - d_in) encoded around 0.5 in R channel.
+  // Yields between phases via setTimeout(0) so baking never blocks main thread (>50ms TBT = 0).
+  function computeSignedDistanceFieldFromCanvasAsync(canvas, maxDist, closeHalftoneGaps, onDone) {
     const width = canvas.width;
     const height = canvas.height;
     const ctx = canvas.getContext('2d');
@@ -404,181 +608,154 @@ void main () {
       const r = data[i * 4];
       const g = data[i * 4 + 1];
       const b = data[i * 4 + 2];
-      // For halftone SVGs on dark/transparent backing, detect visible strokes or opaque pixels
       const isFg = closeHalftoneGaps
         ? (a > 36 && (r > 18 || g > 18 || b > 18))
         : (a > 48);
       mask[i] = isFg ? 1 : 0;
     }
 
-    if (closeHalftoneGaps) {
-      // 1. Dilate foreground proportionally to seal outer contour gaps in halftone line art
-      const dilateR = Math.max(4, Math.round(width / 64));
-      const dilated = new Uint8Array(total);
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          if (!mask[y * width + x]) continue;
-          const y0 = Math.max(0, y - dilateR), y1 = Math.min(height - 1, y + dilateR);
-          const x0 = Math.max(0, x - dilateR), x1 = Math.min(width - 1, x + dilateR);
-          for (let yy = y0; yy <= y1; yy++) {
-            const row = yy * width;
-            for (let xx = x0; xx <= x1; xx++) {
-              dilated[row + xx] = 1;
-            }
+    const stepFloodAndErode = () => {
+      if (closeHalftoneGaps) {
+        const dilateR = Math.max(4, Math.round(width / 64));
+        const dilated = morphBoxSeparable(mask, width, height, dilateR, 1);
+
+        // Exterior BFS flood-fill from (0, 0) so internal palm/face shadows become solid interior
+        const ext = new Uint8Array(total);
+        const queue = new Int32Array(total);
+        let head = 0, tail = 0;
+        ext[0] = 1;
+        queue[tail++] = 0;
+        while (head < tail) {
+          const curr = queue[head++];
+          const cx = curr % width;
+          const cy = (curr - cx) / width;
+          if (cx > 0) {
+            const n = curr - 1;
+            if (!ext[n] && !dilated[n]) { ext[n] = 1; queue[tail++] = n; }
+          }
+          if (cx < width - 1) {
+            const n = curr + 1;
+            if (!ext[n] && !dilated[n]) { ext[n] = 1; queue[tail++] = n; }
+          }
+          if (cy > 0) {
+            const n = curr - width;
+            if (!ext[n] && !dilated[n]) { ext[n] = 1; queue[tail++] = n; }
+          }
+          if (cy < height - 1) {
+            const n = curr + width;
+            if (!ext[n] && !dilated[n]) { ext[n] = 1; queue[tail++] = n; }
           }
         }
-      }
 
-      // 2. Flood-fill exterior from (0, 0) so all internal palm/face shadows become solid interior
-      const ext = new Uint8Array(total);
-      const queue = new Int32Array(total);
-      let head = 0, tail = 0;
-      ext[0] = 1;
-      queue[tail++] = 0;
-      while (head < tail) {
-        const curr = queue[head++];
-        const cx = curr % width;
-        const cy = (curr - cx) / width;
-        if (cx > 0) {
-          const n = curr - 1;
-          if (!ext[n] && !dilated[n]) { ext[n] = 1; queue[tail++] = n; }
+        const solid = new Uint8Array(total);
+        for (let i = 0; i < total; i++) {
+          solid[i] = ext[i] ? 0 : 1;
         }
-        if (cx < width - 1) {
-          const n = curr + 1;
-          if (!ext[n] && !dilated[n]) { ext[n] = 1; queue[tail++] = n; }
-        }
-        if (cy > 0) {
-          const n = curr - width;
-          if (!ext[n] && !dilated[n]) { ext[n] = 1; queue[tail++] = n; }
-        }
-        if (cy < height - 1) {
-          const n = curr + width;
-          if (!ext[n] && !dilated[n]) { ext[n] = 1; queue[tail++] = n; }
-        }
+        mask = morphBoxSeparable(solid, width, height, 4, 0);
       }
-
-      // Solid watertight shape = NOT exterior
-      const solid = new Uint8Array(total);
-      for (let i = 0; i < total; i++) {
-        solid[i] = ext[i] ? 0 : 1;
-      }
-
-      // 3. Erode back by radius 4 so silhouette matches true boundary
-      const erodeR = 4;
-      const eroded = new Uint8Array(total);
-      eroded.fill(1);
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          if (solid[y * width + x]) continue;
-          const y0 = Math.max(0, y - erodeR), y1 = Math.min(height - 1, y + erodeR);
-          const x0 = Math.max(0, x - erodeR), x1 = Math.min(width - 1, x + erodeR);
-          for (let yy = y0; yy <= y1; yy++) {
-            const row = yy * width;
-            for (let xx = x0; xx <= x1; xx++) {
-              eroded[row + xx] = 0;
-            }
-          }
-        }
-      }
-      mask = eroded;
-    }
-
-    const dIn = new Float32Array(total);
-    const dOut = new Float32Array(total);
-
-    for (let i = 0; i < total; i++) {
-      const inside = mask[i] === 1;
-      dIn[i] = inside ? 1e6 : 0;
-      dOut[i] = inside ? 0 : 1e6;
-    }
-
-    const runChamfer = (arr) => {
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          const idx = y * width + x;
-          let d = arr[idx];
-          if (d > 0) {
-            if (x > 0) d = Math.min(d, arr[idx - 1] + 1);
-            if (y > 0) d = Math.min(d, arr[idx - width] + 1);
-            if (x > 0 && y > 0) d = Math.min(d, arr[idx - width - 1] + 1.4142);
-            if (x < width - 1 && y > 0) d = Math.min(d, arr[idx - width + 1] + 1.4142);
-            arr[idx] = d;
-          }
-        }
-      }
-      for (let y = height - 1; y >= 0; y--) {
-        for (let x = width - 1; x >= 0; x--) {
-          const idx = y * width + x;
-          let d = arr[idx];
-          if (d > 0) {
-            if (x < width - 1) d = Math.min(d, arr[idx + 1] + 1);
-            if (y < height - 1) d = Math.min(d, arr[idx + width] + 1);
-            if (x < width - 1 && y < height - 1) d = Math.min(d, arr[idx + width + 1] + 1.4142);
-            if (x > 0 && y < height - 1) d = Math.min(d, arr[idx + width - 1] + 1.4142);
-            arr[idx] = d;
-          }
-        }
-      }
+      setTimeout(stepChamfer, 0);
     };
 
-    runChamfer(dIn);
-    runChamfer(dOut);
-
-    // 1. Compute raw normalized SDF and smooth 1 pass (3x3) to eliminate octagonal Chamfer faceting
-    const rawSdf = new Float32Array(total);
-    const rawLuma = new Float32Array(total);
-    for (let i = 0; i < total; i++) {
-      const sd = dIn[i] > 0 ? -(dIn[i] - 0.5) : (dOut[i] - 0.5);
-      rawSdf[i] = Math.max(0, Math.min(1, 0.5 + sd / (2.0 * maxDist)));
-      const oIdx = i * 4;
-      const aNorm = data[oIdx + 3] / 255;
-      const lum = (0.299 * data[oIdx] + 0.587 * data[oIdx + 1] + 0.114 * data[oIdx + 2]) / 255;
-      rawLuma[i] = lum * aNorm;
-    }
-
-    // Separable smooth blur for silky 3D inner crystal relief (G channel)
-    const blurR = closeHalftoneGaps ? Math.max(2, Math.round(width / 128)) : 1;
-    const tmpLuma = new Float32Array(total);
-    const smoothLuma = new Float32Array(total);
-    for (let y = 0; y < height; y++) {
-      const row = y * width;
-      for (let x = 0; x < width; x++) {
-        let sum = 0, cnt = 0;
-        const x0 = Math.max(0, x - blurR), x1 = Math.min(width - 1, x + blurR);
-        for (let xx = x0; xx <= x1; xx++) { sum += rawLuma[row + xx]; cnt++; }
-        tmpLuma[row + x] = sum / cnt;
+    let dIn, dOut;
+    const stepChamfer = () => {
+      dIn = new Float32Array(total);
+      dOut = new Float32Array(total);
+      for (let i = 0; i < total; i++) {
+        const inside = mask[i] === 1;
+        dIn[i] = inside ? 1e6 : 0;
+        dOut[i] = inside ? 0 : 1e6;
       }
-    }
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        let sum = 0, cnt = 0;
-        const y0 = Math.max(0, y - blurR), y1 = Math.min(height - 1, y + blurR);
-        for (let yy = y0; yy <= y1; yy++) { sum += tmpLuma[yy * width + x]; cnt++; }
-        smoothLuma[y * width + x] = sum / cnt;
-      }
-    }
 
-    const out = new Uint8Array(total * 4);
-    for (let y = 0; y < height; y++) {
-      const row = y * width;
-      for (let x = 0; x < width; x++) {
-        const i = row + x;
-        // 3x3 box average on SDF R channel for silky outer contour
-        let sSum = 0, sCnt = 0;
-        const y0 = Math.max(0, y - 1), y1 = Math.min(height - 1, y + 1);
-        const x0 = Math.max(0, x - 1), x1 = Math.min(width - 1, x + 1);
-        for (let yy = y0; yy <= y1; yy++) {
-          const rOff = yy * width;
-          for (let xx = x0; xx <= x1; xx++) { sSum += rawSdf[rOff + xx]; sCnt++; }
+      const runChamfer = (arr) => {
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            const idx = y * width + x;
+            let d = arr[idx];
+            if (d > 0) {
+              if (x > 0) d = Math.min(d, arr[idx - 1] + 1);
+              if (y > 0) d = Math.min(d, arr[idx - width] + 1);
+              if (x > 0 && y > 0) d = Math.min(d, arr[idx - width - 1] + 1.4142);
+              if (x < width - 1 && y > 0) d = Math.min(d, arr[idx - width + 1] + 1.4142);
+              arr[idx] = d;
+            }
+          }
         }
+        for (let y = height - 1; y >= 0; y--) {
+          for (let x = width - 1; x >= 0; x--) {
+            const idx = y * width + x;
+            let d = arr[idx];
+            if (d > 0) {
+              if (x < width - 1) d = Math.min(d, arr[idx + 1] + 1);
+              if (y < height - 1) d = Math.min(d, arr[idx + width] + 1);
+              if (x < width - 1 && y < height - 1) d = Math.min(d, arr[idx + width + 1] + 1.4142);
+              if (x > 0 && y < height - 1) d = Math.min(d, arr[idx + width - 1] + 1.4142);
+              arr[idx] = d;
+            }
+          }
+        }
+      };
+
+      runChamfer(dIn);
+      runChamfer(dOut);
+      setTimeout(stepPack, 0);
+    };
+
+    const stepPack = () => {
+      const rawSdf = new Float32Array(total);
+      const rawLuma = new Float32Array(total);
+      for (let i = 0; i < total; i++) {
+        const sd = dIn[i] > 0 ? -(dIn[i] - 0.5) : (dOut[i] - 0.5);
+        rawSdf[i] = Math.max(0, Math.min(1, 0.5 + sd / (2.0 * maxDist)));
         const oIdx = i * 4;
-        out[oIdx] = Math.round((sSum / sCnt) * 255);
-        out[oIdx + 1] = Math.min(255, Math.round(smoothLuma[i] * 285));
-        out[oIdx + 2] = 0;
-        out[oIdx + 3] = 255;
+        const aNorm = data[oIdx + 3] / 255;
+        const lum = (0.299 * data[oIdx] + 0.587 * data[oIdx + 1] + 0.114 * data[oIdx + 2]) / 255;
+        rawLuma[i] = lum * aNorm;
       }
-    }
-    return out;
+
+      const blurR = closeHalftoneGaps ? Math.max(2, Math.round(width / 128)) : 1;
+      const tmpLuma = new Float32Array(total);
+      const smoothLuma = new Float32Array(total);
+      for (let y = 0; y < height; y++) {
+        const row = y * width;
+        for (let x = 0; x < width; x++) {
+          let sum = 0, cnt = 0;
+          const x0 = Math.max(0, x - blurR), x1 = Math.min(width - 1, x + blurR);
+          for (let xx = x0; xx <= x1; xx++) { sum += rawLuma[row + xx]; cnt++; }
+          tmpLuma[row + x] = sum / cnt;
+        }
+      }
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          let sum = 0, cnt = 0;
+          const y0 = Math.max(0, y - blurR), y1 = Math.min(height - 1, y + blurR);
+          for (let yy = y0; yy <= y1; yy++) { sum += tmpLuma[yy * width + x]; cnt++; }
+          smoothLuma[y * width + x] = sum / cnt;
+        }
+      }
+
+      const out = new Uint8Array(total * 4);
+      for (let y = 0; y < height; y++) {
+        const row = y * width;
+        for (let x = 0; x < width; x++) {
+          const i = row + x;
+          let sSum = 0, sCnt = 0;
+          const y0 = Math.max(0, y - 1), y1 = Math.min(height - 1, y + 1);
+          const x0 = Math.max(0, x - 1), x1 = Math.min(width - 1, x + 1);
+          for (let yy = y0; yy <= y1; yy++) {
+            const rOff = yy * width;
+            for (let xx = x0; xx <= x1; xx++) { sSum += rawSdf[rOff + xx]; sCnt++; }
+          }
+          const oIdx = i * 4;
+          out[oIdx] = Math.round((sSum / sCnt) * 255);
+          out[oIdx + 1] = Math.min(255, Math.round(smoothLuma[i] * 285));
+          out[oIdx + 2] = 0;
+          out[oIdx + 3] = 255;
+        }
+      }
+      onDone(out);
+    };
+
+    setTimeout(stepFloodAndErode, 0);
   }
 
   function createSdfTexture(gl, width, height, pixels) {
@@ -627,9 +804,14 @@ void main () {
     });
     if (!gl) return;
 
-    const morphProg = createProgram(gl, VERT, MORPH_FRAG);
-    if (!morphProg) return;
+    // Non-blocking parallel shader compilation (eliminates main-thread TBT spike on Mobile Lighthouse)
+    createProgramAsync(gl, VERT, MORPH_FRAG, (morphProg) => {
+      if (!morphProg) return;
+      setupHeroBubbleEngine(gl, morphCanvas, morphProg, pathD);
+    });
+  }
 
+  function setupHeroBubbleEngine(gl, morphCanvas, morphProg, pathD) {
     const quadBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
@@ -639,55 +821,64 @@ void main () {
     // Adaptive resolution for Desktop vs. Mobile (Lighthouse 90+ & smooth mobile GPU)
     const isMobileTier = window.innerWidth <= 767 || (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
 
-    // Build SDF 0: High-Res GPU-Smoothed Live Hero Alpha Field (zero CPU getImageData/SDF loop during scroll!)
-    // Desktop: 1024x160 (~3x sharper than v4); Mobile: 512x96 (>1.3x native density, 4x fewer pixels)
+    // Build SDF 0: High-Res Live Hero Alpha Field (zero CPU getImageData/SDF loop, zero ctx.filter dependency!)
+    // Desktop: 1024x160; Mobile: 512x96 — smoothed in GPU fragment shader so iOS WebKit & Desktop look identical
     const SDF0_W = isMobileTier ? 512 : 1024;
     const SDF0_H = isMobileTier ? 96 : 160;
     const SDF0_INNER_W = isMobileTier ? 460 : 920;
     const SDF0_INNER_H = SDF0_INNER_W * (UNION_HEIGHT / UNION_WIDTH); // exact 1466:160 aspect ratio
     const SDF0_PAD_X = SDF0_INNER_W / SDF0_W;
     const SDF0_PAD_Y = SDF0_INNER_H / SDF0_H;
-    const HERO_BLUR_PX = isMobileTier ? 3.5 : 5.5;
 
     const c0 = document.createElement('canvas');
     c0.width = SDF0_W;
     c0.height = SDF0_H;
     const ctx0 = c0.getContext('2d');
-    const supportsCtxFilter = typeof ctx0.filter === 'string';
 
-    // Pre-cache Path2D objects for all 12 animated letters (#Vector..#Vector_12) and #logo (#Vector_13)
+    // Lazily parse Path2D objects for animated Hero letters only once scroll begins (heroP > 0.008)
     const heroSvgEl = document.getElementById('hero-svg');
     const heroLetterIds = [
       'Vector', 'Vector_2', 'Vector_3', 'Vector_4', 'Vector_5', 'Vector_6',
       'Vector_7', 'Vector_8', 'Vector_9', 'Vector_10', 'Vector_11', 'Vector_12'
     ];
-    const heroLetterItems = heroLetterIds.map((id) => {
-      const el = heroSvgEl ? heroSvgEl.getElementById(id) : null;
-      const d = el ? el.getAttribute('d') : null;
-      return el && d ? { el, path: new Path2D(d) } : null;
-    }).filter(Boolean);
-    const heroLogoEl = heroSvgEl ? heroSvgEl.getElementById('logo') : null;
-    const heroLogoPathEl = heroSvgEl ? heroSvgEl.getElementById('Vector_13') : null;
-    const heroLogoPath = (heroLogoPathEl && heroLogoPathEl.getAttribute('d')) ? new Path2D(heroLogoPathEl.getAttribute('d')) : null;
+    let heroLetterItems = null;
+    let heroLogoEl = null;
+    let heroLogoPath = null;
     const unionPath2D = new Path2D(pathD);
 
-    // Draw live Hero letters + #logo into GPU-smoothed alpha canvas (no CPU pixel loops!)
+    function ensureHeroLetterPaths() {
+      if (heroLetterItems !== null) return;
+      heroLetterItems = heroLetterIds.map((id) => {
+        const el = heroSvgEl ? heroSvgEl.getElementById(id) : null;
+        const d = el ? el.getAttribute('d') : null;
+        return el && d ? { el, path: new Path2D(d) } : null;
+      }).filter(Boolean);
+      heroLogoEl = heroSvgEl ? heroSvgEl.getElementById('logo') : null;
+      const heroLogoPathEl = heroSvgEl ? heroSvgEl.getElementById('Vector_13') : null;
+      heroLogoPath = (heroLogoPathEl && heroLogoPathEl.getAttribute('d')) ? new Path2D(heroLogoPathEl.getAttribute('d')) : null;
+    }
+
+    // Draw crisp un-blurred Hero letters + #logo (smoothed in GPU fragment shader — 100% WebKit/iOS consistent!)
     function drawHeroLiveCanvas(heroP) {
       ctx0.clearRect(0, 0, SDF0_W, SDF0_H);
       ctx0.save();
-      if (supportsCtxFilter) {
-        ctx0.filter = `blur(${HERO_BLUR_PX}px)`;
-      } else {
-        ctx0.shadowColor = '#ffffff';
-        ctx0.shadowBlur = HERO_BLUR_PX * 1.8;
-      }
 
       const ox = (SDF0_W - SDF0_INNER_W) * 0.5;
       const oy = (SDF0_H - SDF0_INNER_H) * 0.5;
       const sx = SDF0_INNER_W / UNION_WIDTH;
       const sy = SDF0_INNER_H / UNION_HEIGHT;
 
-      if (heroP <= 0.008 || heroLetterItems.length === 0) {
+      if (heroP <= 0.008) {
+        ctx0.translate(ox, oy);
+        ctx0.scale(sx, sy);
+        ctx0.fillStyle = '#ffffff';
+        ctx0.fill(unionPath2D);
+        ctx0.restore();
+        return;
+      }
+
+      ensureHeroLetterPaths();
+      if (!heroLetterItems || heroLetterItems.length === 0) {
         ctx0.translate(ox, oy);
         ctx0.scale(sx, sy);
         ctx0.fillStyle = '#ffffff';
@@ -704,7 +895,7 @@ void main () {
       ctx0.lineJoin = 'round';
       ctx0.lineCap = 'round';
 
-      // 1. Draw each live animated letter (#Vector..#Vector_12)
+      // 1. Draw each live animated letter (#Vector..#Vector_12) matching #Union's 15.5-unit outer rim (lineWidth = 30)
       for (let i = 0; i < heroLetterItems.length; i++) {
         const { el, path } = heroLetterItems[i];
         const cs = getComputedStyle(el);
@@ -717,7 +908,7 @@ void main () {
           ctx0.transform(m.a, m.b, m.c, m.d, m.e, m.f);
         }
         ctx0.globalAlpha = Math.min(1, op * 1.15);
-        ctx0.lineWidth = 26 * Math.min(1, 0.35 + op * 0.65);
+        ctx0.lineWidth = 30 * Math.min(1, 0.4 + op * 0.6);
         ctx0.stroke(path);
         ctx0.fill(path);
         ctx0.restore();
@@ -736,7 +927,7 @@ void main () {
             ctx0.translate(907, 481);
           }
           ctx0.globalAlpha = Math.min(1, opL * 1.2);
-          ctx0.lineWidth = 26 * Math.min(1, 0.4 + opL * 0.6);
+          ctx0.lineWidth = 30 * Math.min(1, 0.4 + opL * 0.6);
           ctx0.stroke(heroLogoPath);
           ctx0.fill(heroLogoPath);
           ctx0.restore();
@@ -765,37 +956,49 @@ void main () {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, c0);
     }
 
-    // Adaptive sculpted icon SDF resolution: 288 on mobile, 448 on desktop for faithful silhouettes & 3D relief
-    const ICON_RES = isMobileTier ? 288 : 448;
+    // Adaptive sculpted icon SDF resolution: 224 on mobile, 448 on desktop for faithful silhouettes & 3D relief
+    const ICON_RES = isMobileTier ? 224 : 448;
     const ICON_INNER = Math.round(ICON_RES * 0.78);
     const ICON_PAD_SCALE = ICON_INNER / ICON_RES; // 0.78
-    function createFallbackCircleSdf() {
-      const c = document.createElement('canvas');
-      c.width = ICON_RES;
-      c.height = ICON_RES;
-      const ctx = c.getContext('2d');
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(ICON_RES * 0.5, ICON_RES * 0.5, ICON_INNER * 0.38, 0, Math.PI * 2);
-      ctx.fill();
-      return createSdfTexture(gl, ICON_RES, ICON_RES, computeSignedDistanceFieldFromCanvas(c, SDF_MAX_DIST));
+
+    // Zero-cost 32x32 analytical fallback circle SDF (<0.1ms vs 3x 288x288 Chamfer loops!)
+    function createFastFallbackCircleSdf() {
+      const sz = 32;
+      const out = new Uint8Array(sz * sz * 4);
+      const c = (sz - 1) * 0.5;
+      const r = sz * 0.30;
+      for (let y = 0; y < sz; y++) {
+        for (let x = 0; x < sz; x++) {
+          const sd = Math.hypot(x - c, y - c) - r;
+          const enc = Math.max(0, Math.min(255, Math.round((0.5 + sd / (2.0 * SDF_MAX_DIST)) * 255)));
+          const o = (y * sz + x) * 4;
+          out[o] = enc;
+          out[o + 1] = 0;
+          out[o + 2] = 0;
+          out[o + 3] = 255;
+        }
+      }
+      return createSdfTexture(gl, sz, sz, out);
     }
+    const fallbackCircleTex = createFastFallbackCircleSdf();
 
     const shapes = [
       { tex: sdfTex0, padScale: [SDF0_PAD_X, SDF0_PAD_Y], texRes: SDF0_H },
-      { tex: createFallbackCircleSdf(), padScale: [ICON_PAD_SCALE, ICON_PAD_SCALE], texRes: ICON_RES },
-      { tex: createFallbackCircleSdf(), padScale: [ICON_PAD_SCALE, ICON_PAD_SCALE], texRes: ICON_RES },
-      { tex: createFallbackCircleSdf(), padScale: [ICON_PAD_SCALE, ICON_PAD_SCALE], texRes: ICON_RES },
+      { tex: fallbackCircleTex, padScale: [ICON_PAD_SCALE, ICON_PAD_SCALE], texRes: 32 },
+      { tex: fallbackCircleTex, padScale: [ICON_PAD_SCALE, ICON_PAD_SCALE], texRes: 32 },
+      { tex: fallbackCircleTex, padScale: [ICON_PAD_SCALE, ICON_PAD_SCALE], texRes: 32 },
     ];
 
-    // Single-request 3G & file://-safe loading (~74 KB inline WebP data URIs via morph-shapes.js):
-    // Dynamically loaded after window.load + requestIdleCallback (0ms FCP/LCP/TBT impact),
-    // preventing 2D canvas getImageData() tainting on file:// while keeping WebP/SVG fallback.
+    // On-demand 3G & file://-safe loading (~74 KB inline WebP data URIs via morph-shapes.js):
+    // Deferred until first scroll / navigation / interaction so initial Hero load on 3G/4G & Lighthouse
+    // has 0 KB morph-shapes contention and 0 ms SDF TBT.
     const morphSources = [
       { idx: 1, key: 'about', src: 'morph_about.webp', fallback: 'about_base.svg' },
       { idx: 2, key: 'works', src: 'morph_works.webp', fallback: 'works_base.svg' },
       { idx: 3, key: 'contact', src: 'morph_contact.webp', fallback: 'contact_base.svg' },
     ];
+    let morphShapesRequested = false;
+
     function loadNextMorphSource(step) {
       if (step >= morphSources.length) return;
       const { idx, key, src, fallback } = morphSources[step];
@@ -812,35 +1015,63 @@ void main () {
             const offset = (ICON_RES - ICON_INNER) * 0.5;
             ctx.clearRect(0, 0, ICON_RES, ICON_RES);
             ctx.drawImage(img, offset, offset, ICON_INNER, ICON_INNER);
-            const pixels = computeSignedDistanceFieldFromCanvas(c, SDF_MAX_DIST, true);
-            gl.deleteTexture(shapes[idx].tex);
-            shapes[idx].tex = createSdfTexture(gl, ICON_RES, ICON_RES, pixels);
-            requestMorphRender();
+            computeSignedDistanceFieldFromCanvasAsync(c, SDF_MAX_DIST, true, (pixels) => {
+              try {
+                if (shapes[idx].tex !== fallbackCircleTex) {
+                  gl.deleteTexture(shapes[idx].tex);
+                }
+                shapes[idx].tex = createSdfTexture(gl, ICON_RES, ICON_RES, pixels);
+                shapes[idx].texRes = ICON_RES;
+                requestMorphRender();
+              } catch (_) { }
+              setTimeout(() => loadNextMorphSource(step + 1), 16);
+            });
           } catch (_) {
-            // Guard against SecurityError / canvas readback failure so remaining morph shapes still load
+            setTimeout(() => loadNextMorphSource(step + 1), 16);
           }
-          loadNextMorphSource(step + 1);
         };
         img.onerror = () => {
           if (allowFallback && fallback) {
             loadImg(fallback, false);
           } else {
-            loadNextMorphSource(step + 1);
+            setTimeout(() => loadNextMorphSource(step + 1), 16);
           }
         };
         img.src = url;
       };
       loadImg(inlineUri || src, true);
     }
-    if (window.__MORPH_SHAPES__) {
-      loadNextMorphSource(0);
+
+    function ensureMorphShapesLoaded() {
+      if (morphShapesRequested) return;
+      morphShapesRequested = true;
+      window.removeEventListener('scroll', onMorphShapesTrigger, { passive: true });
+      window.removeEventListener('wheel', onMorphShapesTrigger, { passive: true });
+      window.removeEventListener('touchstart', onMorphShapesTrigger, { passive: true });
+      window.removeEventListener('keydown', onMorphShapesTrigger, { passive: true });
+
+      if (window.__MORPH_SHAPES__) {
+        loadNextMorphSource(0);
+      } else {
+        const shapesScript = document.createElement('script');
+        shapesScript.src = 'morph-shapes.js';
+        shapesScript.async = true;
+        shapesScript.onload = () => loadNextMorphSource(0);
+        shapesScript.onerror = () => loadNextMorphSource(0);
+        (document.head || document.body).appendChild(shapesScript);
+      }
+    }
+
+    function onMorphShapesTrigger() {
+      ensureMorphShapesLoaded();
+    }
+    if (window.scrollY > 10) {
+      ensureMorphShapesLoaded();
     } else {
-      const shapesScript = document.createElement('script');
-      shapesScript.src = 'morph-shapes.js';
-      shapesScript.async = true;
-      shapesScript.onload = () => loadNextMorphSource(0);
-      shapesScript.onerror = () => loadNextMorphSource(0);
-      (document.head || document.body).appendChild(shapesScript);
+      window.addEventListener('scroll', onMorphShapesTrigger, { passive: true, once: true });
+      window.addEventListener('wheel', onMorphShapesTrigger, { passive: true, once: true });
+      window.addEventListener('touchstart', onMorphShapesTrigger, { passive: true, once: true });
+      window.addEventListener('keydown', onMorphShapesTrigger, { passive: true, once: true });
     }
 
     const uLoc = {
@@ -863,28 +1094,47 @@ void main () {
       uTexResB: gl.getUniformLocation(morphProg, 'uTexResB'),
       uCtrl1: gl.getUniformLocation(morphProg, 'uCtrl1'),
       uCtrl2: gl.getUniformLocation(morphProg, 'uCtrl2'),
+      uWakePos: gl.getUniformLocation(morphProg, 'uWakePos[0]') || gl.getUniformLocation(morphProg, 'uWakePos'),
+      uWakeVel: gl.getUniformLocation(morphProg, 'uWakeVel[0]') || gl.getUniformLocation(morphProg, 'uWakeVel'),
+      uWakeTotal: gl.getUniformLocation(morphProg, 'uWakeTotal'),
+      uWakeTime: gl.getUniformLocation(morphProg, 'uWakeTime'),
     };
 
-    let vpW = window.innerWidth;
-    let vpH = window.innerHeight;
+    let canvasLeft = 0;
+    let canvasTop = 0;
+    let vpW = morphCanvas.clientWidth || window.innerWidth;
+    let vpH = morphCanvas.clientHeight || window.innerHeight;
     let dpr = isMobileTier ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
 
     function syncCanvasSize() {
-      vpW = window.innerWidth;
-      vpH = window.innerHeight;
+      // Measure live rendered CSS box (#liquid-morph-layer uses 100dvh on iOS Chrome/Safari,
+      // which diverges from window.innerHeight as browser toolbars collapse/expand)
+      const rect = morphCanvas.getBoundingClientRect();
+      canvasLeft = rect.left || 0;
+      canvasTop = rect.top || 0;
+      vpW = rect.width || window.innerWidth;
+      vpH = rect.height || window.innerHeight;
       dpr = (vpW <= 767 || isMobileTier) ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
-      const targetW = Math.round(vpW * dpr);
-      const targetH = Math.round(vpH * dpr);
+      const targetW = Math.max(1, Math.round(vpW * dpr));
+      const targetH = Math.max(1, Math.round(vpH * dpr));
       if (morphCanvas.width !== targetW || morphCanvas.height !== targetH) {
         morphCanvas.width = targetW;
         morphCanvas.height = targetH;
       }
     }
     syncCanvasSize();
-    window.addEventListener('resize', () => {
+    const onViewportSync = () => {
       syncCanvasSize();
-      requestMorphRender();
-    }, { passive: true });
+      if (window.ScrollEngine && window.ScrollEngine.requestTick) {
+        window.ScrollEngine.requestTick();
+      } else {
+        requestMorphRender();
+      }
+    };
+    window.addEventListener('resize', onViewportSync, { passive: true });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', onViewportSync, { passive: true });
+    }
 
     // Current transition state updated by app.js ScrollEngine
     const state = {
@@ -904,12 +1154,316 @@ void main () {
       heroP: 0,
     };
 
+    // Interactive viscous wake pool (6 decaying nodes, zero idle rAF)
+    const WAKE_COUNT = 6;
+    const WAKE_ENERGY_EPS = 0.004;
+    const WAKE_DECAY_RATE = 6.5;   // ~0.75-0.85s exponential recovery to < 0.004
+    const WAKE_VEL_DAMP = 2.6;     // Viscous momentum carry
+    const WAKE_SPRING_FREQ = 9.0;  // Elastic recoil oscillation frequency (rad/s)
+    const wakeNodes = Array.from({ length: WAKE_COUNT }, () => ({
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      radius: 68,
+      energy: 0,
+      age: 0,
+    }));
+    const wakePosBuf = new Float32Array(WAKE_COUNT * 4);
+    const wakeVelBuf = new Float32Array(WAKE_COUNT * 4);
+    let wakeCursor = 0;
+    let wakeActive = false;
+    let wakeTotalEnergy = 0;
+    let wakeClock = 0;
+    let lastWakeTick = 0;
+    let lastInjectX = 0;
+    let lastInjectY = 0;
+    let lastInjectTime = 0;
+
+    function isPointInRotatedBox(x, y, pos, size, rot, margin) {
+      const dx = x - pos[0];
+      const dy = y - pos[1];
+      const c = Math.cos(-rot);
+      const s = Math.sin(-rot);
+      const lx = c * dx - s * dy;
+      const ly = s * dx + c * dy;
+      return Math.abs(lx) <= size[0] * 0.5 + margin && Math.abs(ly) <= size[1] * 0.5 + margin;
+    }
+
+    function evalBezier2D(t, p0, p1, p2, p3) {
+      const u = 1 - t;
+      const tt = t * t;
+      const uu = u * u;
+      return [
+        uu * u * p0[0] + 3 * uu * t * p1[0] + 3 * u * tt * p2[0] + tt * t * p3[0],
+        uu * u * p0[1] + 3 * uu * t * p1[1] + 3 * u * tt * p2[1] + tt * t * p3[1],
+      ];
+    }
+
+    function isNearActiveGlass(x, y) {
+      if (!state.active || state.glassAlpha < 0.05) return false;
+      if (document.body.classList.contains('modal-is-open') || document.body.classList.contains('lightbox-is-open')) {
+        return false;
+      }
+      const T = Math.max(0, Math.min(1, state.progress));
+      const margin = vpW <= 767 ? 32 : 42;
+      if (T < 0.56 && isPointInRotatedBox(x, y, state.posA, state.sizeA, state.rotA, margin)) {
+        return true;
+      }
+      if (T > 0.32 && isPointInRotatedBox(x, y, state.posB, state.sizeB, state.rotB, margin)) {
+        return true;
+      }
+      if (T > 0.04 && T < 0.84) {
+        const ribbonMarginSq = (margin + 24) * (margin + 24);
+        for (let k = 1; k <= 5; k++) {
+          const pt = evalBezier2D(k / 6, state.posA, state.ctrl1, state.ctrl2, state.posB);
+          const dx = x - pt[0];
+          const dy = y - pt[1];
+          if (dx * dx + dy * dy <= ribbonMarginSq) return true;
+        }
+      }
+      return false;
+    }
+
+    function injectWake(x, y, vx, vy, strength, now) {
+      const baseRadius = vpW <= 767 ? 54 : Math.max(68, Math.min(96, vpW * 0.068));
+      const distSinceLast = Math.hypot(x - lastInjectX, y - lastInjectY);
+      const timeSinceLast = now - lastInjectTime;
+      const shouldAdvance = !wakeActive || distSinceLast >= (vpW <= 767 ? 20 : 28) || timeSinceLast >= 42;
+      if (shouldAdvance) {
+        wakeCursor = (wakeCursor + 1) % WAKE_COUNT;
+        lastInjectX = x;
+        lastInjectY = y;
+        lastInjectTime = now;
+      }
+      const node = wakeNodes[wakeCursor];
+      node.x = x;
+      node.y = y;
+      if (!shouldAdvance && node.energy > 0.1) {
+        node.vx = node.vx * 0.35 + vx * 0.65;
+        node.vy = node.vy * 0.35 + vy * 0.65;
+        node.energy = Math.min(1.0, Math.max(node.energy, strength));
+      } else {
+        node.vx = vx;
+        node.vy = vy;
+        node.energy = Math.min(1.0, strength);
+      }
+      node.radius = baseRadius;
+      node.age = 0;
+
+      if (!wakeActive) {
+        wakeActive = true;
+        lastWakeTick = now;
+      }
+      requestMorphRender();
+    }
+
+    function stepWake(now) {
+      if (!wakeActive) {
+        wakeTotalEnergy = 0;
+        return;
+      }
+      const dt = Math.max(0, Math.min(0.12, (now - lastWakeTick) * 0.001));
+      lastWakeTick = now;
+      wakeClock += dt;
+
+      const energyDecay = Math.exp(-dt * WAKE_DECAY_RATE);
+      const velDecay = Math.exp(-dt * WAKE_VEL_DAMP);
+      const maxDisp = vpW <= 767 ? 28.0 : 38.0;
+
+      let maxEn = 0;
+      for (let i = 0; i < WAKE_COUNT; i++) {
+        const node = wakeNodes[i];
+        const o = i * 4;
+        if (node.energy <= WAKE_ENERGY_EPS) {
+          node.energy = 0;
+          node.vx = 0;
+          node.vy = 0;
+          wakePosBuf[o] = 0;
+          wakePosBuf[o + 1] = 0;
+          wakePosBuf[o + 2] = 16;
+          wakePosBuf[o + 3] = 0;
+          wakeVelBuf[o] = 0;
+          wakeVelBuf[o + 1] = 0;
+          wakeVelBuf[o + 2] = 0;
+          wakeVelBuf[o + 3] = 0;
+          continue;
+        }
+
+        node.x += node.vx * dt * 0.14;
+        node.y += node.vy * dt * 0.14;
+        node.vx *= velDecay;
+        node.vy *= velDecay;
+        node.energy *= energyDecay;
+        node.age += dt;
+
+        if (node.energy <= WAKE_ENERGY_EPS) {
+          node.energy = 0;
+          node.vx = 0;
+          node.vy = 0;
+          wakePosBuf[o + 3] = 0;
+          wakeVelBuf[o] = 0;
+          wakeVelBuf[o + 1] = 0;
+          wakeVelBuf[o + 2] = 0;
+          wakeVelBuf[o + 3] = 0;
+          continue;
+        }
+
+        if (node.energy > maxEn) maxEn = node.energy;
+
+        const spd = Math.hypot(node.vx, node.vy);
+        const elastic = Math.cos(node.age * WAKE_SPRING_FREQ) * node.energy;
+        // Sublinear response so both relaxed sweeps (~250 px/s) and fast flicks deform fluidly
+        const dispMag = spd > 0.1 ? (maxDisp * (spd / (spd + 360.0)) * elastic) : 0;
+        const dx = spd > 0.1 ? (node.vx / spd) * dispMag : 0;
+        const dy = spd > 0.1 ? (node.vy / spd) * dispMag : 0;
+        const dLen = Math.abs(dispMag);
+
+        wakePosBuf[o] = node.x;
+        wakePosBuf[o + 1] = node.y;
+        wakePosBuf[o + 2] = node.radius;
+        wakePosBuf[o + 3] = node.energy;
+
+        wakeVelBuf[o] = dx;
+        wakeVelBuf[o + 1] = dy;
+        wakeVelBuf[o + 2] = node.age;
+        wakeVelBuf[o + 3] = Math.min(1.0, dLen / maxDisp);
+      }
+
+      wakeTotalEnergy = maxEn;
+      if (maxEn <= WAKE_ENERGY_EPS) {
+        wakeActive = false;
+        wakeTotalEnergy = 0;
+      }
+    }
+
+    let mousePrev = null;
+    let touchPrev = null;
+    let lastTouchEventMs = 0;
+
+    function processSwipeMove(prev, x, y, now, isTouch) {
+      if (!prev) {
+        return { x, y, t: now };
+      }
+      const dx = x - prev.x;
+      const dy = y - prev.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 1.5) return prev;
+
+      const dt = Math.max(0.012, Math.min(0.064, (now - prev.t) * 0.001));
+      let hitX = x;
+      let hitY = y;
+      let hit = isNearActiveGlass(x, y);
+      if (!hit && dist > 16) {
+        const mx = prev.x + dx * 0.5;
+        const my = prev.y + dy * 0.5;
+        if (isNearActiveGlass(mx, my)) {
+          hit = true;
+          hitX = mx;
+          hitY = my;
+        }
+      }
+      if (hit) {
+        const maxSpeed = isTouch ? 1350 : 1500;
+        let vx = dx / dt;
+        let vy = dy / dt;
+        const spd = Math.hypot(vx, vy);
+        if (spd > maxSpeed) {
+          const s = maxSpeed / spd;
+          vx *= s;
+          vy *= s;
+        }
+        const strength = Math.min(1.0, Math.max(0.45, Math.min(spd, maxSpeed) / 750));
+        injectWake(hitX, hitY, vx, vy, strength, now);
+      }
+      return { x, y, t: now };
+    }
+
+    function onPointerMove(e) {
+      const now = performance.now();
+      if (e.pointerType === 'touch' && now - lastTouchEventMs < 120) return;
+      const x = e.clientX - canvasLeft;
+      const y = e.clientY - canvasTop;
+      mousePrev = processSwipeMove(mousePrev, x, y, now, e.pointerType === 'touch');
+    }
+
+    function onPointerLeave() {
+      mousePrev = null;
+    }
+
+    function onTouchStart(e) {
+      if (!e.touches || e.touches.length === 0) return;
+      const now = performance.now();
+      lastTouchEventMs = now;
+      const t = e.touches[0];
+      const x = t.clientX - canvasLeft;
+      const y = t.clientY - canvasTop;
+      touchPrev = { id: t.identifier, x, y, t: now };
+      if (isNearActiveGlass(x, y)) {
+        injectWake(x, y, 0, 0, 0.38, now);
+      }
+    }
+
+    function onTouchMove(e) {
+      if (!e.touches || e.touches.length === 0) return;
+      const now = performance.now();
+      lastTouchEventMs = now;
+      let t = e.touches[0];
+      if (touchPrev) {
+        for (let i = 0; i < e.touches.length; i++) {
+          if (e.touches[i].identifier === touchPrev.id) {
+            t = e.touches[i];
+            break;
+          }
+        }
+      }
+      const x = t.clientX - canvasLeft;
+      const y = t.clientY - canvasTop;
+      const next = processSwipeMove(touchPrev, x, y, now, true);
+      touchPrev = { id: t.identifier, x: next.x, y: next.y, t: next.t };
+    }
+
+    function onTouchEnd(e) {
+      lastTouchEventMs = performance.now();
+      if (!e.touches || e.touches.length === 0) {
+        touchPrev = null;
+      } else if (touchPrev) {
+        let stillActive = false;
+        for (let i = 0; i < e.touches.length; i++) {
+          if (e.touches[i].identifier === touchPrev.id) {
+            stillActive = true;
+            break;
+          }
+        }
+        if (!stillActive) {
+          const t = e.touches[0];
+          touchPrev = { id: t.identifier, x: t.clientX - canvasLeft, y: t.clientY - canvasTop, t: lastTouchEventMs };
+        }
+      }
+    }
+
+    // Passive listeners only: never block mobile vertical scrolling
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerleave', onPointerLeave, { passive: true });
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
     let rafId = null;
     const startTime = performance.now();
+    let scrollRenderTime = DEFAULTS.baseTime;
 
-    function renderMorphFrame() {
-      rafId = null;
+    function renderMorphFrame(fromScroll) {
+      if (fromScroll && rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      } else if (!fromScroll) {
+        rafId = null;
+      }
       if (!state.active || state.glassAlpha < 0.004) {
+        wakeActive = false;
+        wakeTotalEnergy = 0;
         if (morphCanvas.style.visibility !== 'hidden') {
           gl.clearColor(0, 0, 0, 0);
           gl.clear(gl.COLOR_BUFFER_BIT);
@@ -921,13 +1475,18 @@ void main () {
         morphCanvas.style.visibility = 'visible';
       }
       syncCanvasSize();
+      const now = performance.now();
+      stepWake(now);
+      if (fromScroll) {
+        scrollRenderTime = DEFAULTS.baseTime + (now - startTime) * 0.001;
+      }
+
       gl.viewport(0, 0, morphCanvas.width, morphCanvas.height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
 
       const shapeA = shapes[state.shapeIdxA] || shapes[0];
       const shapeB = shapes[state.shapeIdxB] || shapes[1];
-      const elapsed = DEFAULTS.baseTime + (performance.now() - startTime) * 0.001;
 
       gl.useProgram(morphProg);
 
@@ -940,7 +1499,7 @@ void main () {
       gl.uniform1i(uLoc.uSdfB, 1);
 
       gl.uniform2f(uLoc.uViewport, vpW, vpH);
-      gl.uniform1f(uLoc.uTime, elapsed);
+      gl.uniform1f(uLoc.uTime, scrollRenderTime);
       gl.uniform1f(uLoc.uProgress, state.progress);
       gl.uniform1f(uLoc.uGlassAlpha, state.glassAlpha);
 
@@ -960,12 +1519,21 @@ void main () {
       gl.uniform2f(uLoc.uCtrl1, state.ctrl1[0], state.ctrl1[1]);
       gl.uniform2f(uLoc.uCtrl2, state.ctrl2[0], state.ctrl2[1]);
 
+      if (uLoc.uWakePos) gl.uniform4fv(uLoc.uWakePos, wakePosBuf);
+      if (uLoc.uWakeVel) gl.uniform4fv(uLoc.uWakeVel, wakeVelBuf);
+      if (uLoc.uWakeTotal) gl.uniform1f(uLoc.uWakeTotal, wakeTotalEnergy);
+      if (uLoc.uWakeTime) gl.uniform1f(uLoc.uWakeTime, wakeClock);
+
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+      if (wakeActive) {
+        requestMorphRender();
+      }
     }
 
     function requestMorphRender() {
       if (!rafId) {
-        rafId = requestAnimationFrame(renderMorphFrame);
+        rafId = requestAnimationFrame(() => renderMorphFrame(false));
       }
     }
 
@@ -975,14 +1543,17 @@ void main () {
       },
       updateLiquidMorph(nextState) {
         Object.assign(state, nextState);
+        if (state.progress > 0.01 || state.shapeIdxA > 0 || state.shapeIdxB > 1) {
+          ensureMorphShapesLoaded();
+        }
         // Single unified HD WebGL2 liquid glass from scrollY = 0 through all sections (legacy #Union bake removed)
         if (state.active && state.shapeIdxA === 0 && typeof state.heroP === 'number') {
           syncHeroLiveSdfTexture(state.heroP);
         }
-        renderMorphFrame();
+        renderMorphFrame(true);
       },
       render() {
-        renderMorphFrame();
+        renderMorphFrame(false);
       },
     };
     document.body.classList.add('liquid-glass-active');
@@ -1007,9 +1578,9 @@ void main () {
     window.addEventListener('scroll', run, { passive: true, once: true });
     window.addEventListener('touchstart', run, { passive: true, once: true });
     if ('requestIdleCallback' in window) {
-      requestIdleCallback(run, { timeout: 600 });
+      requestIdleCallback(run, { timeout: 250 });
     } else {
-      setTimeout(run, 120);
+      requestAnimationFrame(() => setTimeout(run, 0));
     }
   }
 
