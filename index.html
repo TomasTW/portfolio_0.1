@@ -45,7 +45,7 @@
         background-size: cover; background-position: center; background-repeat: no-repeat;
         z-index: 0; pointer-events: none; transform: translateZ(0);
       }
-      @media (min-width: 769px) {
+      @media (min-width: 768px) {
         body::before {
           background-image: url('img/1280/hero_bg.webp');
           background-image: -webkit-image-set(url('img/1280/hero_bg.webp') 1x, url('hero_bg.webp') 2x);
@@ -122,9 +122,9 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preload" as="image" href="hero_base.svg" type="image/svg+xml" fetchpriority="high">
   <!-- Hero backdrop preload, kept in sync with the body::before breakpoints in style.css. -->
-  <link rel="preload" as="image" media="(max-width: 768px)" href="img/640/hero_bg.webp"
+  <link rel="preload" as="image" media="(max-width: 767px)" href="img/640/hero_bg.webp"
     imagesrcset="img/640/hero_bg.webp 1x, img/960/hero_bg.webp 2x" type="image/webp" fetchpriority="high">
-  <link rel="preload" as="image" media="(min-width: 769px)" href="img/1280/hero_bg.webp"
+  <link rel="preload" as="image" media="(min-width: 768px)" href="img/1280/hero_bg.webp"
     imagesrcset="img/1280/hero_bg.webp 1x, hero_bg.webp 2x" type="image/webp" fetchpriority="high">
   <link rel="preload" as="style" href="style.css">
   <link rel="stylesheet" href="style.css" media="print" onload="this.media='all';if(window.ScrollEngine){window.ScrollEngine.measureAll();window.ScrollEngine.requestTick();}">

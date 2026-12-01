@@ -131,9 +131,10 @@ function updateStableVh(force) {
   // In-app browsers (LINE, LinkedIn, etc.) have dynamic top/bottom chrome
   const isWebView = window.isWebView || (document.documentElement && document.documentElement.classList.contains('is-webview'));
   const heightThreshold = isWebView ? 24 : 120;
+  const isDesktopFine = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches && currentWidth > 1024;
 
-  // Debounce to ~150ms AND ignore resize events where only the viewport HEIGHT changed by less than threshold
-  if (!force) {
+  // Debounce to ~150ms AND ignore resize events where only the viewport HEIGHT changed by less than threshold (mobile/tablet toolbar chrome only)
+  if (!force && !isDesktopFine) {
     if (currentWidth === lastStableWidth && Math.abs(currentHeight - lastStableHeight) < heightThreshold) {
       return;
     }
@@ -199,7 +200,8 @@ const ScrollEngine = (function () {
     if (!isDirty) return;
     isDirty = false;
 
-    const scrollY = currentScrollY;
+    const scrollY = window.scrollY;
+    currentScrollY = scrollY;
     const vh = getViewportHeight();
 
     // 1. ALL DOM READS FIRST (No DOM writes allowed in read phase)
@@ -299,6 +301,11 @@ window.refreshLayoutEngine = refreshLayoutEngine;
       });
     }
 
+    let lastHeroContainerW = 0;
+    let lastHeroContainerH = 0;
+    let lastIndicatorH = 0;
+    let nextIndicatorTopStyle = '';
+
     // Dynamically anchor hero_base/hero_text.svg exactly 8px below the visual bottom of "I'm Tomas Chen"
     function updateHeroIndicatorPosition() {
       const indicator = document.getElementById('hero-scroll-indicator');
@@ -317,7 +324,11 @@ window.refreshLayoutEngine = refreshLayoutEngine;
         const gap = 8; // Exact 8px visualized spacing below "I'm Tomas Chen"
 
         const offsetPx = quantise(unionBottomFromCenter + gap - topLoopOffset);
-        indicator.style.top = `calc(50% + ${offsetPx}px)`;
+        lastHeroContainerW = cw;
+        lastHeroContainerH = ch;
+        lastIndicatorH = indicatorHeight;
+        nextIndicatorTopStyle = `calc(50% + ${offsetPx}px)`;
+        indicator.style.top = nextIndicatorTopStyle;
         if (!indicator.style.transform) indicator.style.transform = 'translate3d(-50%, 0, 0)';
       }
     }
@@ -354,25 +365,24 @@ window.refreshLayoutEngine = refreshLayoutEngine;
     let nextIndicatorVisible = 'visible';
     let nextIndicatorPointerEvents = 'auto';
 
-    let lastHeroContainerH = 0;
-    let nextIndicatorTopStyle = '';
-
     function readHero(scrollY, vh) {
       if (!section) return;
       const scrolled = Math.max(0, scrollY - heroSectionTop);
       nextHeroProgress = clamp01(scrolled / heroEffectiveHeight);
 
-      // Recompute Hero 8px scroll indicator offset live if .hero-canvas-sticky height changed (iOS toolbar collapse/expand)
+      // Recompute Hero 8px scroll indicator offset live if .hero-canvas-sticky dimensions or indicator size changed
       const cw = container.clientWidth;
       const ch = container.clientHeight;
-      if (ch > 0 && ch !== lastHeroContainerH) {
+      const indicator = document.getElementById('hero-scroll-indicator');
+      const curIndH = indicator ? (indicator.offsetHeight || 200) : lastIndicatorH;
+      if (cw > 0 && ch > 0 && (cw !== lastHeroContainerW || ch !== lastHeroContainerH || curIndH !== lastIndicatorH)) {
+        lastHeroContainerW = cw;
         lastHeroContainerH = ch;
-        const indicator = document.getElementById('hero-scroll-indicator');
-        if (indicator && cw > 0) {
+        lastIndicatorH = curIndH;
+        if (indicator) {
           const s = Math.min(cw / 1920, ch / 1080);
           const unionBottomFromCenter = (619.59 - 540) * s;
-          const indicatorHeight = indicator.offsetHeight || 200;
-          const topLoopOffset = indicatorHeight * (39.335 / 400);
+          const topLoopOffset = curIndH * (39.335 / 400);
           nextIndicatorTopStyle = `calc(50% + ${quantise(unionBottomFromCenter + 8 - topLoopOffset)}px)`;
         }
       }

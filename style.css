@@ -185,7 +185,7 @@ body::before {
   width: 100%;
   height: 100%;
   /* Decorative cloud backdrop. Phones get a small variant and image-set() picks
-     a denser one on high-DPR screens; see the min-width: 769px rule below.
+     a denser one on high-DPR screens; see the min-width: 768px rule below.
      Variants come from `npm run images`. */
   background-image: url('img/640/hero_bg.webp');
   background-image: -webkit-image-set(url('img/640/hero_bg.webp') 1x, url('img/960/hero_bg.webp') 2x);
@@ -200,7 +200,7 @@ body::before {
   backface-visibility: hidden;
 }
 
-@media (min-width: 769px) {
+@media (min-width: 768px) {
   body::before {
     background-image: url('img/1280/hero_bg.webp');
     background-image: -webkit-image-set(url('img/1280/hero_bg.webp') 1x, url('hero_bg.webp') 2x);
@@ -2511,7 +2511,7 @@ body.modal-is-open #liquid-morph-canvas {
 .contact-links-list {
   display: flex;
   flex-direction: row;
-  gap: 120px;
+  gap: clamp(24px, 10vw - 24px, 120px);
   align-items: center;
 }
 
@@ -3383,6 +3383,7 @@ body.modal-is-open #liquid-morph-canvas {
     flex-direction: row;
     justify-content: space-between;
     align-items: center;
+    gap: 0;
     width: 100%;
     margin: 0;
     flex-shrink: 0;
@@ -3441,6 +3442,27 @@ body.modal-is-open #liquid-morph-canvas {
     font-size: 14px;
     font-weight: var(--typography-body-md-weight);
     line-height: var(--typography-body-md-line-height);
+  }
+}
+
+@media (max-width: 1024px) and (min-width: 768px) and (max-height: 820px) {
+  .works-mobile-list {
+    padding: 32px 64px var(--tablet-section-bottom-clearance, 132px) 64px;
+  }
+
+  .works-list-item {
+    padding: 12px 0;
+  }
+
+  .works-list-hand {
+    bottom: 128px;
+    width: 180px;
+    height: 180px;
+  }
+
+  .works-list-hand .works-hand-svg {
+    width: 180px;
+    height: 180px;
   }
 }
 
@@ -3605,7 +3627,7 @@ body.modal-is-open #liquid-morph-canvas {
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .mobile-navbar {
     display: block;
     position: fixed;
@@ -3831,7 +3853,7 @@ body.modal-is-open #liquid-morph-canvas {
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .work-modal {
     padding: 32px 32px 56px 32px;
     display: flex;
@@ -4107,7 +4129,7 @@ body.modal-is-open #liquid-morph-canvas {
 
 
 /* Mobile responsive styles */
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .contact {
     height: 270svh;
     min-height: 270svh;
@@ -4200,6 +4222,8 @@ body.modal-is-open #liquid-morph-canvas {
   .contact-graphic-container {
     order: 2;
     position: relative;
+    top: auto;
+    left: auto;
     transform: rotate(var(--contact-head-rotate, -30deg));
     width: 200px;
     height: 200px;
@@ -4314,7 +4338,7 @@ body.modal-is-open #liquid-morph-canvas {
   }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   .image-lightbox-footer {
     bottom: 20px;
     gap: 8px;
@@ -4832,7 +4856,7 @@ body.modal-is-open .mobile-navbar {
   z-index: -1 !important;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767px) {
   body.modal-is-open .mobile-navbar {
     transform: translate(-50%, calc(100% + 80px)) !important;
     opacity: 0 !important;
